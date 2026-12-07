@@ -204,17 +204,69 @@ function mimeFor(file: string): string {
 // ---------------------------------------------------------------------------
 let win: BrowserWindow | null = null
 
+interface SavedWindowState {
+  x?: number
+  y?: number
+  width: number
+  height: number
+  maximized: boolean
+}
+
+function windowStateFile(): string {
+  return path.join(app.getPath('userData'), 'window-state.json')
+}
+
+function readWindowState(): SavedWindowState | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8')) as Partial<SavedWindowState>
+    if (!raw || typeof raw.width !== 'number' || typeof raw.height !== 'number') return null
+    return {
+      x: typeof raw.x === 'number' ? raw.x : undefined,
+      y: typeof raw.y === 'number' ? raw.y : undefined,
+      width: Math.max(1100, Math.round(raw.width)),
+      height: Math.max(700, Math.round(raw.height)),
+      maximized: !!raw.maximized
+    }
+  } catch {
+    return null
+  }
+}
+
+function writeWindowState(w: BrowserWindow): void {
+  try {
+    // getNormalBounds() ignores the maximised/fullscreen state, so we always
+    // remember the size a user would call "restored".
+    const b = w.getNormalBounds()
+    const state: SavedWindowState = {
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      maximized: w.isMaximized()
+    }
+    fs.mkdirSync(path.dirname(windowStateFile()), { recursive: true })
+    fs.writeFileSync(windowStateFile(), JSON.stringify(state, null, 2), 'utf8')
+  } catch {
+    /* window state is a nicety */
+  }
+}
+
 function createWindow(): BrowserWindow {
   const shot = !!SHOT_FILE
+  const saved = shot ? null : readWindowState()
   const w = new BrowserWindow({
-    width: 1600,
-    height: 980,
+    width: saved?.width ?? 1600,
+    height: saved?.height ?? 980,
+    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     minWidth: 1100,
     minHeight: 700,
+    resizable: true,
+    maximizable: true,
+    fullscreenable: false,
+    kiosk: false,
+    alwaysOnTop: false,
     backgroundColor: '#0B0D10',
-    show: !shot,
-    focusable: !shot,
-    skipTaskbar: shot,
+    show: false,
     title: 'CraftCut',
     autoHideMenuBar: true,
     webPreferences: {
@@ -230,9 +282,15 @@ function createWindow(): BrowserWindow {
   w.webContents.setBackgroundThrottling(false)
   Menu.setApplicationMenu(null)
 
+  // Restore the maximised state exactly once, after the frame is ready.
   w.once('ready-to-show', () => {
-    if (shot) w.showInactive()
-    else w.show()
+    if (shot) {
+      w.showInactive()
+      return
+    }
+    if (saved?.maximized) w.maximize()
+    w.show()
+    w.focus()
   })
 
   if (SHOT_FILE) {
@@ -251,6 +309,27 @@ function createWindow(): BrowserWindow {
     })
     setTimeout(() => app.quit(), 25000).unref()
   }
+
+  // Persist bounds on real user actions only: never touch the window from
+  // blur/focus/resize, which is what made Cinnamon `Ctrl+Alt+Down` (workspace
+  // switch) hide the window and leave it unrecoverable.
+  let saveTimer: NodeJS.Timeout | null = null
+  const scheduleSave = (): void => {
+    if (shot) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      if (w.isDestroyed()) return
+      writeWindowState(w)
+    }, 400)
+  }
+  w.on('resize', scheduleSave)
+  w.on('move', scheduleSave)
+  w.on('maximize', scheduleSave)
+  w.on('unmaximize', scheduleSave)
+  w.on('close', () => {
+    if (saveTimer) clearTimeout(saveTimer)
+    if (!w.isDestroyed()) writeWindowState(w)
+  })
 
   if (IS_DEV) {
     w.loadURL(process.env.ELECTRON_RENDERER_URL as string)

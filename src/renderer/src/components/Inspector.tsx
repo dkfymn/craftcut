@@ -1,5 +1,21 @@
 import { useEffect, useState } from 'react'
-import { RotateCcw, Trash2, Scissors, Copy } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpLeft,
+  ArrowUpRight,
+  Copy,
+  FlipHorizontal2,
+  FlipVertical2,
+  Move,
+  RotateCcw,
+  Scissors,
+  Trash2
+} from 'lucide-react'
 import { useStudio, durationMs, type Clip } from '../store'
 import { RATIOS, type RatioId, type Fps } from '../types'
 import { FONT_FAMILIES, TEXT_ALIGNS } from '../lib/presets'
@@ -22,7 +38,9 @@ export default function Inspector({ onStatus }: { onStatus: (s: string) => void 
           {clip ? 'Clip' : 'Project'}
         </span>
         {clip ? (
-          <span className="rounded bg-elev px-1.5 py-0.5 text-[10px] text-mist-300">{clip.track}</span>
+          <span className="tnum rounded bg-elev px-1.5 py-0.5 text-[10px] text-mist-300">
+            {clip.track} · L{clip.layer}
+          </span>
         ) : (
           <span className="rounded bg-elev px-1.5 py-0.5 text-[10px] text-mist-300">Settings</span>
         )}
@@ -144,8 +162,10 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
   }, [clip.track])
 
   const patch = (p: Partial<Clip>): void => updateClip(clip.id, p)
-  const patchAdjust = (key: 'brightness' | 'contrast' | 'saturation', v: number): void =>
-    patch({ adjust: { ...clip.adjust, [key]: v } })
+  const patchAdjust = (
+    key: 'brightness' | 'contrast' | 'saturation' | 'temperature',
+    v: number
+  ): void => patch({ adjust: { ...clip.adjust, [key]: v } })
 
   return (
     <div className="space-y-3">
@@ -234,21 +254,90 @@ function ResetButton({ onClick }: { onClick: () => void }): React.ReactNode {
 }
 
 function BasicTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => void }): React.ReactNode {
+  const uniformScale = useStudio((s) => s.uniformScale)
+  const toggleUniformScale = useStudio((s) => s.toggleUniformScale)
   return (
     <div className="space-y-3">
-      <Section title="Transform">
+      <Section
+        title="Transform"
+        right={
+          <button
+            className={cn('cc-pill', uniformScale && 'active')}
+            onClick={toggleUniformScale}
+            title="Lock aspect ratio while resizing"
+          >
+            {uniformScale ? 'Uniform' : 'Free'}
+          </button>
+        }
+      >
         <Slider label="Scale" value={clip.scale} min={0.1} max={4} step={0.01} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => patch({ scale: v })} />
-        <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ x: v })} />
-        <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ y: v })} />
+        {!uniformScale ? (
+          <div className="grid grid-cols-2 gap-2">
+            <NumField label="Width" value={clip.scaleX ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleX: v })} />
+            <NumField label="Height" value={clip.scaleY ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleY: v })} />
+          </div>
+        ) : null}
+        <div className="grid grid-cols-2 gap-2">
+          <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ x: v })} />
+          <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ y: v })} />
+        </div>
+        <AlignRow value={clip} patch={patch} />
         <Slider label="Rotation" value={clip.rotation} min={-180} max={180} step={1} format={(v) => `${v.toFixed(0)}°`} onChange={(v) => patch({ rotation: v })} />
         <Slider label="Opacity" value={clip.opacity} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patch({ opacity: v })} />
+        <div className="flex gap-1.5">
+          <button
+            className={cn('cc-btn flex-1 justify-center', clip.flipH && 'border-accent/60 text-accent-2')}
+            onClick={() => patch({ flipH: !clip.flipH })}
+          >
+            <FlipHorizontal2 size={13} />
+            Mirror
+          </button>
+          <button
+            className={cn('cc-btn flex-1 justify-center', clip.flipV && 'border-accent/60 text-accent-2')}
+            onClick={() => patch({ flipV: !clip.flipV })}
+          >
+            <FlipVertical2 size={13} />
+            Flip V
+          </button>
+        </div>
       </Section>
       <Section title="Trim (source)">
         <NumField label="Trim Start" value={clip.trimStartMs} min={0} max={Math.max(0, clip.trimEndMs - 100)} step={10} suffix="ms" precision={0} onChange={(v) => patch({ trimStartMs: v })} />
         <NumField label="Trim End" value={clip.trimEndMs} min={clip.trimStartMs + 100} max={clip.trimEndMs + 600000} step={10} suffix="ms" precision={0} onChange={(v) => patch({ trimEndMs: v })} />
         <NumField label="Timeline Length" value={clip.durationMs} min={100} max={3600000} step={10} suffix="ms" precision={0} onChange={(v) => patch({ durationMs: v })} />
       </Section>
-      <ResetButton onClick={() => patch({ scale: 1, x: 50, y: 50, rotation: 0, opacity: 1 })} />
+      <ResetButton onClick={() => patch({ scale: 1, scaleX: 1, scaleY: 1, x: 50, y: 50, rotation: 0, opacity: 1, flipH: false, flipV: false })} />
+    </div>
+  )
+}
+
+/** Quick alignment buttons: frame edges, centre and thirds. */
+function AlignRow({ value, patch }: { value: Clip; patch: (p: Partial<Clip>) => void }): React.ReactNode {
+  const spots: Array<{ label: string; x: number; y: number; icon: React.ReactNode }> = [
+    { label: 'Top left', x: 25, y: 25, icon: <ArrowUpLeft size={13} /> },
+    { label: 'Top centre', x: 50, y: 16, icon: <ArrowUp size={13} /> },
+    { label: 'Top right', x: 75, y: 25, icon: <ArrowUpRight size={13} /> },
+    { label: 'Left', x: 25, y: 50, icon: <ArrowLeft size={13} /> },
+    { label: 'Centre', x: 50, y: 50, icon: <Move size={13} /> },
+    { label: 'Right', x: 75, y: 50, icon: <ArrowRight size={13} /> },
+    { label: 'Bottom left', x: 25, y: 75, icon: <ArrowDownLeft size={13} /> },
+    { label: 'Bottom centre', x: 50, y: 84, icon: <ArrowDown size={13} /> },
+    { label: 'Bottom right', x: 75, y: 75, icon: <ArrowDownRight size={13} /> }
+  ]
+  const active = (s: { x: number; y: number }): boolean =>
+    Math.abs(value.x - s.x) < 0.6 && Math.abs(value.y - s.y) < 0.6
+  return (
+    <div className="grid grid-cols-3 gap-1">
+      {spots.map((s) => (
+        <button
+          key={s.label}
+          className={cn('cc-icon-btn h-[26px] w-full', active(s) && 'active')}
+          title={`Align ${s.label.toLowerCase()}`}
+          onClick={() => patch({ x: s.x, y: s.y })}
+        >
+          {s.icon}
+        </button>
+      ))}
     </div>
   )
 }
@@ -303,7 +392,7 @@ function AdjustTab({
   patchAdjust
 }: {
   clip: Clip
-  patchAdjust: (k: 'brightness' | 'contrast' | 'saturation', v: number) => void
+  patchAdjust: (k: 'brightness' | 'contrast' | 'saturation' | 'temperature', v: number) => void
   patch: (p: Partial<Clip>) => void
 }): React.ReactNode {
   return (
@@ -312,8 +401,18 @@ function AdjustTab({
         <Slider label="Brightness" value={clip.adjust.brightness} min={-1} max={1} onChange={(v) => patchAdjust('brightness', v)} />
         <Slider label="Contrast" value={clip.adjust.contrast} min={-1} max={1} onChange={(v) => patchAdjust('contrast', v)} />
         <Slider label="Saturation" value={clip.adjust.saturation} min={0} max={3} onChange={(v) => patchAdjust('saturation', v)} />
+        <Slider
+          label="Temperature"
+          value={clip.adjust.temperature ?? 0}
+          min={-1}
+          max={1}
+          format={(v) => (v > 0.02 ? `Warm ${Math.round(v * 100)}` : v < -0.02 ? `Cool ${Math.round(-v * 100)}` : 'Neutral')}
+          onChange={(v) => patchAdjust('temperature', v)}
+        />
       </Section>
-      <ResetButton onClick={() => patch({ adjust: { brightness: 0, contrast: 0, saturation: 1, filterPreset: 'none' } })} />
+      <ResetButton
+        onClick={() => patch({ adjust: { brightness: 0, contrast: 0, saturation: 1, temperature: 0, filterPreset: 'none' } })}
+      />
     </div>
   )
 }
@@ -358,6 +457,8 @@ function TextTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => voi
 }
 
 function StyleTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => void }): React.ReactNode {
+  const uniformScale = useStudio((s) => s.uniformScale)
+  const toggleUniformScale = useStudio((s) => s.toggleUniformScale)
   return (
     <div className="space-y-3">
       <Section title="Fill & Outline">
@@ -369,11 +470,24 @@ function StyleTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => vo
         <ColorRow label="Box Colour" value={clip.bgColor} onChange={(v) => patch({ bgColor: v })} />
         <Slider label="Box Opacity" value={clip.bgOpacity} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patch({ bgOpacity: v })} />
       </Section>
-      <Section title="Layout">
-        <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ x: v })} />
-        <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ y: v })} />
+      <Section title="Layout" right={<button className={cn('cc-pill', uniformScale && 'active')} onClick={toggleUniformScale}>{uniformScale ? 'Uniform' : 'Free'}</button>}>
+        <div className="grid grid-cols-2 gap-2">
+          <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ x: v })} />
+          <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ y: v })} />
+        </div>
+        <AlignRow value={clip} patch={patch} />
         <Slider label="Scale" value={clip.scale} min={0.1} max={4} step={0.01} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => patch({ scale: v })} />
+        {!uniformScale ? (
+          <div className="grid grid-cols-2 gap-2">
+            <NumField label="Width" value={clip.scaleX ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleX: v })} />
+            <NumField label="Height" value={clip.scaleY ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleY: v })} />
+          </div>
+        ) : null}
         <Slider label="Opacity" value={clip.opacity} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patch({ opacity: v })} />
+        <div className="flex gap-1.5">
+          <button className={cn('cc-btn flex-1 justify-center', clip.flipH && 'border-accent/60 text-accent-2')} onClick={() => patch({ flipH: !clip.flipH })}><FlipHorizontal2 size={13} />Mirror</button>
+          <button className={cn('cc-btn flex-1 justify-center', clip.flipV && 'border-accent/60 text-accent-2')} onClick={() => patch({ flipV: !clip.flipV })}><FlipVertical2 size={13} />Flip V</button>
+        </div>
       </Section>
     </div>
   )

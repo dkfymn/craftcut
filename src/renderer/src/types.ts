@@ -5,6 +5,11 @@
 // compositor and the FFmpeg planner convert to seconds at their boundary. A
 // single `Clip` shape is shared by the store, the Canvas compositor, the export
 // planner and the project file, discriminated by `kind` / `track`.
+//
+// Stacking is free-form: `layer` 0 is the main spine, positive layers are
+// picture overlays (video, photo or text) drawn above it, and negative layers
+// are audio lanes below it. Lanes are derived from the clips at render time, so
+// an empty lane simply stops existing.
 // ---------------------------------------------------------------------------
 
 export type TrackKind = 'video' | 'text' | 'audio'
@@ -14,6 +19,7 @@ export type Fps = 24 | 30 | 60
 export type TransitionKind = 'none' | 'crossfade' | 'fadeBlack' | 'fadeWhite'
 export type FilterPreset = 'none' | 'cinematic' | 'warm' | 'cool' | 'noir' | 'vivid' | 'vintage'
 export type TextAlign = 'left' | 'center' | 'right'
+export type LaneKind = 'visual' | 'audio'
 
 export interface RatioOption {
   id: RatioId
@@ -43,6 +49,8 @@ export interface Adjust {
   contrast: number
   /** 0..3, 1 = untouched. */
   saturation: number
+  /** -1..1, warm (+) to cool (−), 0 = untouched. */
+  temperature: number
   filterPreset: FilterPreset
 }
 
@@ -59,6 +67,12 @@ export interface Clip {
   track: TrackKind
   name: string
 
+  /**
+   * Stacking lane. 0 = main spine, 1..N = picture overlays above it,
+   * -1..-N = audio lanes below it. Kept consistent by `lib/layers`.
+   */
+  layer: number
+
   // --- timing (ms) ---------------------------------------------------------
   /** Position on the timeline. */
   startMs: number
@@ -74,9 +88,16 @@ export interface Clip {
   /** Centre position as a percentage of the frame. */
   x: number
   y: number
+  /** Uniform base scale. */
   scale: number
+  /** Extra horizontal stretch (non-uniform resize), 1 = untouched. */
+  scaleX: number
+  /** Extra vertical stretch (non-uniform resize), 1 = untouched. */
+  scaleY: number
   rotation: number
   opacity: number
+  flipH: boolean
+  flipV: boolean
 
   // --- audio ---------------------------------------------------------------
   volume: number
@@ -112,11 +133,25 @@ export function clipLengthMs(c: Clip): number {
   return Math.max(0, c.durationMs)
 }
 
+/** True for every clip that contributes a picture (audio lanes excluded). */
+export function isVisualClip(c: Pick<Clip, 'track'>): boolean {
+  return c.track !== 'audio'
+}
+
+/** Canonical lane key shared by the timeline gutter, store flags and compositor. */
+export function laneKey(track: TrackKind, layer: number): string {
+  return `${track === 'audio' ? 'audio' : 'visual'}:${layer}`
+}
+
+export function laneOfClip(c: Pick<Clip, 'track' | 'layer'>): string {
+  return laneKey(c.track, c.layer)
+}
+
 /** Point size used by the compositor / overlay rasteriser, scaled off a 1920 frame. */
 export function fontPxScaled(c: Clip, frameW: number): number {
   return Math.max(8, Math.round((c.fontSize * frameW) / FRAME_BASE))
 }
 
 export function defaultAdjust(): Adjust {
-  return { brightness: 0, contrast: 0, saturation: 1, filterPreset: 'none' }
+  return { brightness: 0, contrast: 0, saturation: 1, temperature: 0, filterPreset: 'none' }
 }

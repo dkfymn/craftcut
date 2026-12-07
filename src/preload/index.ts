@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 export interface ProbeResult {
   ok: boolean
@@ -15,6 +15,7 @@ export type TransitionKind = 'none' | 'crossfade' | 'fadeBlack' | 'fadeWhite'
 /** One entry on the exporter's video or audio track, in timeline order. All times ms. */
 export interface ExportSegment {
   file: string
+  layer?: number
   startMs: number
   trimStartMs: number
   trimEndMs: number
@@ -36,6 +37,10 @@ export interface ExportSegment {
   sw: number
   sh: number
   scale: number
+  scaleX?: number
+  scaleY?: number
+  flipH?: boolean
+  flipV?: boolean
   x: number
   y: number
   rotation: number
@@ -47,8 +52,12 @@ export type ExportAudio = ExportSegment
 /** A PNG (data URL) drawn over the composed picture between startMs and endMs. */
 export interface ExportOverlay {
   png: string
+  layer?: number
   x: number
   y: number
+  cx?: number
+  cy?: number
+  rotation?: number
   startMs: number
   endMs: number
 }
@@ -90,6 +99,7 @@ export interface FfmpegStatus {
 
 export interface CraftCutBridge {
   fileUrl: (file: string) => string
+  getPathForFile: (file: File) => string
   pickFiles: () => Promise<string[]>
   probe: (file: string) => Promise<ProbeResult>
   thumbnail: (file: string, at: number) => Promise<string | null>
@@ -113,8 +123,17 @@ export interface CraftCutBridge {
   ffmpegStatus: () => Promise<FfmpegStatus>
 }
 
-const api = {
+const api: CraftCutBridge = {
   fileUrl: (file: string): string => `media://file/${encodeURIComponent(file)}`,
+  getPathForFile: (file: File): string => {
+    try {
+      const p = webUtils?.getPathForFile?.(file)
+      if (p) return p
+    } catch {
+      /* fallback below */
+    }
+    return (file as File & { path?: string }).path ?? ''
+  },
 
   pickFiles: (): Promise<string[]> => ipcRenderer.invoke('media:pickFiles'),
   probe: (file: string): Promise<ProbeResult> => ipcRenderer.invoke('media:probe', file),

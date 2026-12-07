@@ -3,18 +3,29 @@ import type { MutableRefObject } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
+  Grid3x3,
   Maximize2,
-  Play,
   Pause,
+  Play,
   SkipBack,
   SkipForward,
   Volume2,
   VolumeX
 } from 'lucide-react'
-import { useStudio, durationMs, type MediaItem } from '../store'
+import { useStudio, durationMs, applyHoverPreview, type HoverPreview, type MediaItem } from '../store'
 import { clipBaseRect, drawFrame, frameOf } from '../lib/compose'
-import { activeAt, hitTest, corners, type Rect } from '../lib/edit'
-import { ratioOf, RATIOS, type RatioId } from '../types'
+import {
+  activeAt,
+  corners,
+  hitTest,
+  rotateHandlePos,
+  rotatePoint,
+  rectCenter,
+  type Rect
+} from '../lib/edit'
+import { buildGuides, snapAngle, snapRect, type GuideLine } from '../lib/guides'
+import { publishPreviewFrame } from '../lib/snapshot'
+import { laneKey, ratioOf, RATIOS, type RatioId } from '../types'
 import { timecode } from '../lib/format'
 import { Tip } from './ui'
 import { cn } from '../lib/utils'
@@ -34,6 +45,31 @@ interface Props {
 type Zoom = 'fit' | '0.5' | '1'
 
 const HANDLE_PX = 9
+const ROTATE_HANDLE_PX = 11
+const GUIDE_THRESHOLD_PX = 8
+
+const rotateOffsetFrame = (W: number): number => Math.round((28 * W) / 1920)
+
+interface DragState {
+  mode: 'move' | 'scale' | 'rotate'
+  id: string
+  startX: number
+  startY: number
+  ox: number
+  oy: number
+  oscale: number
+  oscaleX: number
+  oscaleY: number
+  orotation: number
+  boxW: number
+  boxH: number
+  cx: number
+  cy: number
+  startAngle: number
+  startDist: number
+  fixedX: number
+  fixedY: number
+}
 
 export default function Player({
   playing,
@@ -52,6 +88,11 @@ export default function Player({
   const fps = useStudio((s) => s.project.fps)
   const backgroundColor = useStudio((s) => s.project.backgroundColor)
   const trackFlags = useStudio((s) => s.trackFlags)
+  const laneFlags = useStudio((s) => s.laneFlags)
+  const hover = useStudio((s) => s.hoverPreview)
+  const gridMode = useStudio((s) => s.gridMode)
+  const cycleGridMode = useStudio((s) => s.cycleGridMode)
+  const uniformScale = useStudio((s) => s.uniformScale)
   const playheadMs = useStudio((s) => s.playheadMs)
   const selection = useStudio((s) => s.selection)
   const setPlayhead = useStudio((s) => s.setPlayhead)
@@ -64,28 +105,42 @@ export default function Player({
 
   const videos = useRef(new Map<string, HTMLVideoElement>())
   const images = useRef(new Map<string, HTMLImageElement>())
-  const measure = useRef<CanvasRenderingContext2D | null>(null)
   const playheadRef = useRef(playheadMs)
   playheadRef.current = playheadMs
   const cb = useRef({ onTime, onEnded })
   cb.current = { onTime, onEnded }
   const clock = useRef({ base: playheadMs, at: performance.now(), running: playing })
+  const uniformRef = useRef(uniformScale)
+  uniformRef.current = uniformScale
+  const altRef = useRef(false)
 
   const [zoom, setZoom] = useState<Zoom>('fit')
   const [wrapSize, setWrapSize] = useState({ w: 0, h: 0 })
+  const [guides, setGuides] = useState<GuideLine[]>([])
+  const [pill, setPill] = useState<string | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
-  const dragRef = useRef<null | {
-    mode: 'move' | 'scale'
-    id: string
-    startX: number
-    startY: number
-    ox: number
-    oy: number
-    oscale: number
-    cx: number
-    cy: number
-    startDist: number
-  }>(null)
+  const dragRef = useRef<DragState | null>(null)
+
+  // Track the Alt key so dragging can temporarily bypass magnetic snapping.
+  useEffect(() => {
+    const down = (e: KeyboardEvent): void => {
+      if (e.key === 'Alt') altRef.current = true
+    }
+    const up = (e: KeyboardEvent): void => {
+      if (e.key === 'Alt') altRef.current = false
+    }
+    const blur = (): void => {
+      altRef.current = false
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
 
   // create / destroy media elements
   useEffect(() => {
@@ -146,7 +201,6 @@ export default function Player({
     if (!cv) return
     if (cv.width !== W) cv.width = W
     if (cv.height !== H) cv.height = H
-    measure.current = cv.getContext('2d')
   }, [W, H, canvasRef])
 
   // paused: park video elements on the playhead
@@ -168,15 +222,21 @@ export default function Player({
     }
   }, [playheadMs, playing, clips])
 
+  const laneVisible = (c: { track: string; layer: number }): boolean => {
+    const k = laneKey(c.track as 'video' | 'text' | 'audio', c.layer)
+    const f = laneFlags[k]
+    return f ? f.visible : true
+  }
+
   // render loop
   useEffect(() => {
     let raf = 0
+    let frameCount = 0
     const tick = (): void => {
       const c = clock.current
       const t = c.running ? c.base + (performance.now() - c.at) : playheadRef.current
 
       // drive elements
-      const wanted = new Set<string>()
       const masterVol = muted ? 0 : volume
       for (const [id, v] of videos.current) {
         const media = mediaItems.find((m) => m.id === id)
@@ -184,8 +244,8 @@ export default function Player({
         const act = activeAt(clips, t).filter((x) => x.mediaId === id)
         const clip = act[0]
         if (clip) {
-          wanted.add(id)
-          const trackMuted = clip.track === 'audio' ? trackFlags.audio.muted : trackFlags.video.muted
+          const lf = laneFlags[laneKey(clip.track as 'video' | 'audio', clip.layer)]
+          const trackMuted = lf ? lf.muted : clip.track === 'audio' ? trackFlags.audio.muted : trackFlags.video.muted
           const target = clip.muted || trackMuted ? 0 : Math.max(0, Math.min(1, clip.volume * masterVol))
           if (Math.abs(v.volume - target) > 0.01) v.volume = target
           if (c.running) {
@@ -201,26 +261,30 @@ export default function Player({
           } else if (!v.paused) {
             v.pause()
           }
-        } else {
-          if (!v.paused) v.pause()
+        } else if (!v.paused) {
+          v.pause()
         }
       }
-      void wanted
 
       const cv = canvasRef.current
       const ctx = cv?.getContext('2d')
-      if (ctx) {
+      if (ctx && cv) {
         drawFrame(ctx, {
           ratio,
           timeMs: t,
-          clips,
+          clips: applyHoverPreview(clips, hover),
           media: mediaItems,
           videos: videos.current,
           images: images.current,
           trackFlags,
-          backgroundColor
+          laneVisible,
+          backgroundColor,
+          hover
         })
-        drawSelection(ctx, clips, selection, mediaItems, videos.current, images.current, W, H, t)
+        drawSelection(ctx, clips, selection, mediaItems, videos.current, images.current, W, H, t, hover)
+
+        frameCount += 1
+        if (frameCount % 8 === 0) publishPreviewFrame(cv)
       }
 
       if (c.running) {
@@ -236,7 +300,7 @@ export default function Player({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [clips, mediaItems, ratio, total, canvasRef, selection, trackFlags, backgroundColor, muted, volume])
+  }, [clips, mediaItems, ratio, total, canvasRef, selection, trackFlags, laneFlags, backgroundColor, muted, volume, hover])
 
   useEffect(() => {
     const vids = videos.current
@@ -254,13 +318,7 @@ export default function Player({
     return { x: ((clientX - r.left) / r.width) * W, y: ((clientY - r.top) / r.height) * H }
   }
 
-  const handleAt = (pt: { x: number; y: number }, box: Rect, rotation: number, screenScale: number): boolean => {
-    const rad = (HANDLE_PX * screenScale)
-    for (const c of corners(box, rotation)) {
-      if (Math.abs(c.x - pt.x) <= rad && Math.abs(c.y - pt.y) <= rad) return true
-    }
-    return false
-  }
+  const ctxOf = (): CanvasRenderingContext2D | null => canvasRef.current?.getContext('2d') ?? null
 
   const onPointerDown = (e: React.PointerEvent): void => {
     if (playing) onTogglePlay()
@@ -269,38 +327,89 @@ export default function Player({
     if (!pt || !cv) return
     const rect = cv.getBoundingClientRect()
     const screenScale = W / (rect.width || W)
-    const ctx = measure.current
+    const ctx = ctxOf()
 
-    const act = activeAt(clips, playheadRef.current)
+    const act = activeAt(clips, playheadMs).filter((c) => c.track !== 'audio')
     const selected = clips.find((c) => c.id === selection)
 
-    // grab a handle of the current selection?
-    if (selected && act.some((c) => c.id === selected.id)) {
+    if (selected && act.some((c) => c.id === selected.id) && selected.track !== 'audio') {
       const box = clipBaseRect(selected, mediaItems, videos.current, images.current, ctx, W, H)
-      if (box && handleAt(pt, box, selected.rotation, screenScale)) {
-        const cen = { x: box.x + box.w / 2, y: box.y + box.h / 2 }
-        dragRef.current = {
-          mode: 'scale',
-          id: selected.id,
-          startX: pt.x,
-          startY: pt.y,
-          ox: selected.x,
-          oy: selected.y,
-          oscale: selected.scale,
-          cx: cen.x,
-          cy: cen.y,
-          startDist: Math.hypot(pt.x - cen.x, pt.y - cen.y) || 1
+      if (box) {
+        const cen = rectCenter(box)
+
+        // rotate handle?
+        const rh = rotateHandlePos(box, selected.rotation, rotateOffsetFrame(W))
+        if (Math.hypot(rh.x - pt.x, rh.y - pt.y) <= ROTATE_HANDLE_PX * screenScale * 1.4) {
+          dragRef.current = {
+            mode: 'rotate',
+            id: selected.id,
+            startX: pt.x,
+            startY: pt.y,
+            ox: selected.x,
+            oy: selected.y,
+            oscale: selected.scale,
+            oscaleX: selected.scaleX ?? 1,
+            oscaleY: selected.scaleY ?? 1,
+            orotation: selected.rotation,
+            boxW: box.w,
+            boxH: box.h,
+            cx: cen.x,
+            cy: cen.y,
+            startAngle: (Math.atan2(pt.y - cen.y, pt.x - cen.x) * 180) / Math.PI,
+            startDist: Math.hypot(pt.x - cen.x, pt.y - cen.y) || 1,
+            fixedX: 0,
+            fixedY: 0
+          }
+          cv.setPointerCapture(e.pointerId)
+          pushHistory()
+          return
         }
-        cv.setPointerCapture(e.pointerId)
-        pushHistory()
-        return
+
+        // corner resize handles?
+        const rad = HANDLE_PX * screenScale
+        const cs = corners(box, selected.rotation)
+        for (let i = 0; i < cs.length; i++) {
+          if (Math.abs(cs[i].x - pt.x) <= rad && Math.abs(cs[i].y - pt.y) <= rad) {
+            const opposite = cs[(i + 2) % 4]
+            dragRef.current = {
+              mode: 'scale',
+              id: selected.id,
+              startX: pt.x,
+              startY: pt.y,
+              ox: selected.x,
+              oy: selected.y,
+              oscale: selected.scale,
+              oscaleX: selected.scaleX ?? 1,
+              oscaleY: selected.scaleY ?? 1,
+              orotation: selected.rotation,
+              boxW: box.w,
+              boxH: box.h,
+              cx: cen.x,
+              cy: cen.y,
+              startAngle: 0,
+              startDist: Math.hypot(pt.x - cen.x, pt.y - cen.y) || 1,
+              fixedX: opposite.x,
+              fixedY: opposite.y
+            }
+            cv.setPointerCapture(e.pointerId)
+            pushHistory()
+            return
+          }
+        }
       }
     }
 
-    // hit-test clips, text on top
-    const ordered = [...act].sort((a, b) => (a.track === 'text' ? -1 : 0) - (b.track === 'text' ? -1 : 0))
+    // hit-test clips, topmost layer first
+    const ordered = [...act].sort((a, b) => {
+      const la = a.layer ?? 0
+      const lb = b.layer ?? 0
+      if (la !== lb) return lb - la
+      if (a.track !== b.track) return a.track === 'text' ? -1 : 1
+      return b.startMs - a.startMs
+    })
     for (const c of ordered) {
       if (c.track !== 'video' && c.track !== 'text') continue
+      if (!laneVisible(c)) continue
       const box = clipBaseRect(c, mediaItems, videos.current, images.current, ctx, W, H)
       if (box && hitTest(box, c.rotation, pt.x, pt.y)) {
         useStudio.getState().select(c.id)
@@ -312,9 +421,17 @@ export default function Player({
           ox: c.x,
           oy: c.y,
           oscale: c.scale,
-          cx: 0,
-          cy: 0,
-          startDist: 1
+          oscaleX: c.scaleX ?? 1,
+          oscaleY: c.scaleY ?? 1,
+          orotation: c.rotation,
+          boxW: box.w,
+          boxH: box.h,
+          cx: rectCenter(box).x,
+          cy: rectCenter(box).y,
+          startAngle: 0,
+          startDist: 1,
+          fixedX: 0,
+          fixedY: 0
         }
         cv.setPointerCapture(e.pointerId)
         pushHistory()
@@ -329,28 +446,113 @@ export default function Player({
     if (!d) return
     const pt = framePoint(e.clientX, e.clientY)
     if (!pt) return
+    const ctx = ctxOf()
+    const clip = clips.find((c) => c.id === d.id)
+    if (!clip) return
+
     if (d.mode === 'move') {
-      const nx = Math.max(-50, Math.min(150, d.ox + ((pt.x - d.startX) / W) * 100))
-      const ny = Math.max(-50, Math.min(150, d.oy + ((pt.y - d.startY) / H) * 100))
+      let nx = Math.max(-50, Math.min(150, d.ox + ((pt.x - d.startX) / W) * 100))
+      let ny = Math.max(-50, Math.min(150, d.oy + ((pt.y - d.startY) / H) * 100))
+
+      const moving: Rect = {
+        x: (nx / 100) * W - d.boxW / 2,
+        y: (ny / 100) * H - d.boxH / 2,
+        w: d.boxW,
+        h: d.boxH
+      }
+
+      const altHeld = e.altKey || altRef.current
+      if (!altHeld) {
+        const others = activeAt(clips, playheadMs)
+          .filter((c) => c.id !== d.id && c.track !== 'audio' && laneVisible(c))
+          .map((c) => clipBaseRect(c, mediaItems, videos.current, images.current, ctx, W, H))
+          .filter((r): r is Rect => !!r)
+        const allGuides = buildGuides(W, H, others)
+        const snapped = snapRect(moving, allGuides, GUIDE_THRESHOLD_PX * (W / (canvasRef.current?.getBoundingClientRect().width || W)))
+        if (snapped.dx || snapped.dy) {
+          nx += (snapped.dx / W) * 100
+          ny += (snapped.dy / H) * 100
+        }
+        setGuides(snapped.hits)
+        setPill(`X: ${Math.round(nx)}  Y: ${Math.round(ny)}`)
+      } else {
+        setGuides([])
+        setPill(`X: ${Math.round(nx)}  Y: ${Math.round(ny)}`)
+      }
+
       updateClip(d.id, { x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 }, false)
-    } else {
-      const dist = Math.hypot(pt.x - d.cx, pt.y - d.cy) || 1
-      const factor = dist / d.startDist
-      const s = Math.max(0.05, Math.min(20, d.oscale * factor))
-      updateClip(d.id, { scale: Math.round(s * 1000) / 1000 }, false)
+      return
     }
+
+    if (d.mode === 'rotate') {
+      const ang = (Math.atan2(pt.y - d.cy, pt.x - d.cx) * 180) / Math.PI
+      let next = d.orotation + (ang - d.startAngle)
+      const snapped = (e.altKey || altRef.current) ? { angle: next, snapped: false } : snapAngle(next, 4)
+      next = Math.max(-180, Math.min(180, snapped.angle))
+      setPill(`${Math.round(next)}°`)
+      updateClip(d.id, { rotation: Math.round(next * 10) / 10 }, false)
+      return
+    }
+
+    // scale: grow from the fixed opposite corner along local axes
+    const cen = { x: d.cx, y: d.cy }
+    const localFixed = rotatePoint(d.fixedX, d.fixedY, cen.x, cen.y, -d.orotation)
+    const localPt = rotatePoint(pt.x, pt.y, cen.x, cen.y, -d.orotation)
+    const newW = Math.max(8, Math.abs(localPt.x - localFixed.x))
+    const newH = Math.max(8, Math.abs(localPt.y - localFixed.y))
+    const uniform = uniformRef.current || e.shiftKey
+    const baseW = d.boxW / Math.max(0.0001, d.oscale * d.oscaleX)
+    const baseH = d.boxH / Math.max(0.0001, d.oscale * d.oscaleY)
+
+    let scale: number
+    let scaleX: number
+    let scaleY: number
+    if (uniform) {
+      const factor = Math.max(newW / d.boxW, newH / d.boxH)
+      scale = Math.max(0.05, Math.min(20, d.oscale * factor))
+      scaleX = d.oscaleX
+      scaleY = d.oscaleY
+    } else {
+      scaleX = Math.max(0.1, Math.min(10, newW / Math.max(1, baseW * d.oscale)))
+      scaleY = Math.max(0.1, Math.min(10, newH / Math.max(1, baseH * d.oscale)))
+      scale = d.oscale
+    }
+
+    // Keep the fixed corner pinned: recompute the centre from the new size.
+    const nw = baseW * scale * scaleX
+    const nh = baseH * scale * scaleY
+    const localCentre = {
+      x: localFixed.x + (localFixed.x < cen.x ? nw / 2 : -nw / 2),
+      y: localFixed.y + (localFixed.y < cen.y ? nh / 2 : -nh / 2)
+    }
+    const worldCentre = rotatePoint(localCentre.x, localCentre.y, cen.x, cen.y, d.orotation)
+    const nx = (worldCentre.x / W) * 100
+    const ny = (worldCentre.y / H) * 100
+
+    setPill(`${Math.round(scale * scaleX * 100)}%`)
+    updateClip(
+      d.id,
+      {
+        scale,
+        scaleX,
+        scaleY,
+        x: Math.round(nx * 10) / 10,
+        y: Math.round(ny * 10) / 10
+      },
+      false
+    )
   }
 
   const onPointerUp = (e: React.PointerEvent): void => {
     dragRef.current = null
+    setGuides([])
+    setPill(null)
     try {
       canvasRef.current?.releasePointerCapture(e.pointerId)
     } catch {
       /* ignore */
     }
   }
-
-  const emptyActive = activeAt(clips, playheadMs).filter((c) => c.track === 'video' || c.track === 'text').length === 0
 
   const aspect = W / H
   const canvasStyle: React.CSSProperties = (() => {
@@ -373,7 +575,19 @@ export default function Player({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#0D0F13] p-4">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-panel px-3">
+        <span className="cc-label">Player</span>
+        <span className="tnum flex items-center gap-2 text-[10.5px] text-mist-500">
+          <span>
+            {r.short} · {r.width}×{r.height}
+          </span>
+          <span className="rounded bg-elev px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-mist-300">
+            {gridMode === 'off' ? 'No grid' : gridMode === 'thirds' ? 'Thirds' : 'Safe area'}
+          </span>
+        </span>
+      </div>
+
+      <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#0C0E12] p-4">
         <div className="relative shadow-[0_8px_40px_rgba(0,0,0,0.55)]" style={{ lineHeight: 0 }}>
           <canvas
             ref={canvasRef}
@@ -382,8 +596,16 @@ export default function Player({
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
           />
-          {emptyActive ? (
+          <GridOverlay mode={gridMode} />
+          {guides.length > 0 ? <GuideOverlay guides={guides} W={W} H={H} /> : null}
+          {pill ? (
+            <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md border border-accent/50 bg-black/80 px-2.5 py-1 text-[11px] font-medium text-accent-2 shadow-lg">
+              {pill}
+            </div>
+          ) : null}
+          {activeAt(clips, playheadMs).filter((c) => c.track !== 'audio').length === 0 ? (
             <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-[2px] leading-normal">
               <div className="max-w-[70%] text-center leading-normal">
                 <div className="text-[13px] font-medium text-mist-300">Nothing at the playhead</div>
@@ -400,7 +622,7 @@ export default function Player({
       </div>
 
       <div className="flex h-[42px] shrink-0 items-center gap-2 border-t border-line bg-panel px-3">
-        <span className="tnum w-[132px] text-[11px] text-mist-300">
+        <span className="tnum w-[134px] text-[11px] text-mist-300">
           {timecode(playheadMs, fps)} / {timecode(total, fps)}
         </span>
         <span className="mx-auto flex items-center gap-1">
@@ -434,11 +656,12 @@ export default function Player({
           </Tip>
         </span>
 
-        <div className="flex w-[300px] items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-1.5">
           <select
-            className="cc-field w-[70px] py-1 text-[11px]"
+            className="cc-field w-[64px] py-1 text-[11px]"
             value={ratio}
             onChange={(e) => setProject({ ratio: e.target.value as RatioId })}
+            title="Aspect ratio"
           >
             {RATIOS.map((ro) => (
               <option key={ro.id} value={ro.id}>
@@ -446,10 +669,16 @@ export default function Player({
               </option>
             ))}
           </select>
+          <Tip label="Grid: Off / Thirds / Safe area">
+            <button className={cn('cc-icon-btn', gridMode !== 'off' && 'active')} onClick={cycleGridMode}>
+              <Grid3x3 size={15} />
+            </button>
+          </Tip>
           <select
-            className="cc-field w-[78px] py-1 text-[11px]"
+            className="cc-field w-[68px] py-1 text-[11px]"
             value={zoom}
             onChange={(e) => setZoom(e.target.value as Zoom)}
+            title="Preview zoom"
           >
             <option value="fit">Fit</option>
             <option value="0.5">50%</option>
@@ -462,7 +691,7 @@ export default function Player({
           </Tip>
           <input
             type="range"
-            className="w-[76px]"
+            className="w-[62px]"
             min={0}
             max={1}
             step={0.01}
@@ -488,6 +717,55 @@ export default function Player({
   )
 }
 
+function GridOverlay({ mode }: { mode: 'off' | 'thirds' | 'safe' }): React.ReactNode {
+  if (mode === 'off') return null
+  if (mode === 'thirds') {
+    return (
+      <div className="pointer-events-none absolute inset-0">
+        {[1, 2].map((i) => (
+          <div key={`v${i}`} className="absolute top-0 bottom-0 w-px bg-white/25" style={{ left: `${(i / 3) * 100}%` }} />
+        ))}
+        {[1, 2].map((i) => (
+          <div key={`h${i}`} className="absolute left-0 right-0 h-px bg-white/25" style={{ top: `${(i / 3) * 100}%` }} />
+        ))}
+      </div>
+    )
+  }
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      <div className="absolute inset-[5%] border border-dashed border-white/30" />
+      <div className="absolute inset-[10%] border border-white/20" />
+    </div>
+  )
+}
+
+function GuideOverlay({ guides, W, H }: { guides: GuideLine[]; W: number; H: number }): React.ReactNode {
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      {guides.map((g, i) => {
+        const isCenter = g.kind === 'center'
+        const color = isCenter ? 'bg-[#22D3EE]' : g.kind === 'layer' ? 'bg-[#E879F9]' : 'bg-[#22D3EE]/70'
+        if (g.axis === 'x') {
+          return (
+            <div
+              key={`g${i}`}
+              className={cn('absolute top-0 bottom-0', color)}
+              style={{ left: `${(g.pos / W) * 100}%`, width: 1 }}
+            />
+          )
+        }
+        return (
+          <div
+            key={`g${i}`}
+            className={cn('absolute left-0 right-0', color)}
+            style={{ top: `${(g.pos / H) * 100}%`, height: 1 }}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 function drawSelection(
   ctx: CanvasRenderingContext2D,
   clips: ReturnType<typeof useStudio.getState>['clips'],
@@ -497,26 +775,55 @@ function drawSelection(
   images: Map<string, HTMLImageElement>,
   W: number,
   H: number,
-  t: number
+  t: number,
+  _hover: HoverPreview | null
 ): void {
   if (!selection) return
   const c = clips.find((x) => x.id === selection)
-  if (!c) return
+  if (!c || c.track === 'audio') return
   if (t < c.startMs || t >= c.startMs + c.durationMs) return
-  if (c.track === 'video' && !clips.some((x) => x.id === c.id)) return
   const box = clipBaseRect(c, media, videos, images, ctx, W, H)
   if (!box) return
   const cs = corners(box, c.rotation)
   ctx.save()
-  ctx.lineWidth = Math.max(1.5, W / 960)
+  ctx.lineWidth = Math.max(1.5, W / 900)
   ctx.strokeStyle = '#22D3EE'
   ctx.beginPath()
   ctx.moveTo(cs[0].x, cs[0].y)
   for (let i = 1; i < cs.length; i++) ctx.lineTo(cs[i].x, cs[i].y)
   ctx.closePath()
   ctx.stroke()
-  const hs = Math.max(4, W / 240)
+
+  // White corner handles
+  const hs = Math.max(4, W / 230)
+  ctx.fillStyle = '#FFFFFF'
+  ctx.strokeStyle = '#0B0D10'
+  ctx.lineWidth = Math.max(1, W / 1400)
+  for (const corner of cs) {
+    ctx.beginPath()
+    ctx.rect(corner.x - hs, corner.y - hs, hs * 2, hs * 2)
+    ctx.fill()
+    ctx.stroke()
+  }
+
+  // Circular rotate handle below the box
+  const cen = rectCenter(box)
+  const edgeMid = rotatePoint(cen.x, box.y + box.h, cen.x, cen.y, c.rotation)
+  const rh = rotateHandlePos(box, c.rotation, rotateOffsetFrame(W))
+  ctx.strokeStyle = '#22D3EE'
+  ctx.lineWidth = Math.max(1.2, W / 1200)
+  ctx.beginPath()
+  ctx.moveTo(edgeMid.x, edgeMid.y)
+  ctx.lineTo(rh.x, rh.y)
+  ctx.stroke()
   ctx.fillStyle = '#22D3EE'
-  for (const corner of cs) ctx.fillRect(corner.x - hs, corner.y - hs, hs * 2, hs * 2)
+  ctx.beginPath()
+  ctx.arc(rh.x, rh.y, hs * 1.5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#04222B'
+  ctx.beginPath()
+  ctx.arc(rh.x, rh.y, hs * 0.6, 0, Math.PI * 2)
+  ctx.fill()
+
   ctx.restore()
 }

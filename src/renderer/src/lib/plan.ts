@@ -1,7 +1,7 @@
 import { ratioOf } from '../types'
 import type { Clip, RatioId } from '../types'
-import { clipEndMs } from '../types'
-import type { MediaItem, TrackFlagMap } from '../store'
+import { clipEndMs, laneOfClip } from '../types'
+import type { LaneFlagMap, MediaItem, TrackFlagMap } from '../store'
 import { combinedFilter } from './presets'
 import { clamp } from './format'
 import type { ExportOverlay, ExportPlan, ExportSegment } from '../../../preload/index'
@@ -13,7 +13,8 @@ export interface PlanInput {
   backgroundColor: string
   clips: Clip[]
   media: MediaItem[]
-  trackFlags: TrackFlagMap
+  trackFlags?: TrackFlagMap
+  laneFlags?: LaneFlagMap
   muted: boolean
   crf: number
 }
@@ -31,6 +32,11 @@ export interface TextRasterSpec {
   bgColor: string
   bgOpacity: number
   opacity: number
+  scale?: number
+  scaleX?: number
+  scaleY?: number
+  flipH?: boolean
+  flipV?: boolean
   frameW: number
   frameH: number
 }
@@ -48,6 +54,7 @@ function segment(c: Clip, m: MediaItem, volume: number): ExportSegment {
   const sourceLen = c.trimEndMs > c.trimStartMs ? c.trimEndMs - c.trimStartMs : c.durationMs * c.speed
   return {
     file: m.file,
+    layer: c.layer ?? (c.track === 'audio' ? -1 : 0),
     startMs: c.startMs,
     trimStartMs: c.trimStartMs,
     trimEndMs: c.trimStartMs + sourceLen,
@@ -67,6 +74,10 @@ function segment(c: Clip, m: MediaItem, volume: number): ExportSegment {
     sw: m.width || 0,
     sh: m.height || 0,
     scale: clamp(c.scale, 0.05, 20),
+    scaleX: c.scaleX ?? 1,
+    scaleY: c.scaleY ?? 1,
+    flipH: !!c.flipH,
+    flipV: !!c.flipV,
     x: c.x,
     y: c.y,
     rotation: c.rotation,
@@ -74,31 +85,50 @@ function segment(c: Clip, m: MediaItem, volume: number): ExportSegment {
   }
 }
 
+function isLaneVisible(c: Clip, input: PlanInput): boolean {
+  const lf = input.laneFlags?.[laneOfClip(c)]
+  if (lf) return lf.visible
+  if (input.trackFlags) {
+    return c.track === 'text' ? input.trackFlags.text.visible : input.trackFlags.video.visible
+  }
+  return true
+}
+
+function isLaneMuted(c: Clip, input: PlanInput): boolean {
+  const lf = input.laneFlags?.[laneOfClip(c)]
+  if (lf) return lf.muted
+  if (input.trackFlags) {
+    return c.track === 'audio' ? input.trackFlags.audio.muted : input.trackFlags.video.muted
+  }
+  return false
+}
+
 /**
- * Turn the timeline into a declarative export plan. The same scale/pad, filter
- * and fade rules the Canvas compositor uses live here, so preview and export
- * agree.
+ * Turn the timeline into a declarative export plan. The same scale/pad, filter,
+ * layer stacking and fade rules the Canvas compositor uses live here, so
+ * preview and export agree.
  */
 export function buildPlan(input: PlanInput, deps: PlanDeps = {}): ExportPlan {
   const r = ratioOf(input.ratio)
-  const sorted = [...input.clips].sort((a, b) => a.startMs - b.startMs)
+  const sorted = [...input.clips].sort((a, b) => {
+    const la = a.layer ?? 0
+    const lb = b.layer ?? 0
+    if (la !== lb) return la - lb
+    return a.startMs - b.startMs
+  })
 
   const video: ExportSegment[] = []
   const audio: ExportSegment[] = []
   const overlays: ExportOverlay[] = []
   const raster = deps.rasterizeText ?? rasterizeTextBlock
 
-  const videoHidden = !input.trackFlags.video.visible
-  const videoMuted = input.trackFlags.video.muted
-  const audioMuted = input.trackFlags.audio.muted
-
   for (const c of sorted) {
     const m = byId(input.media, c.mediaId)
 
     if (c.track === 'video' && m) {
-      if (!videoHidden) {
+      if (isLaneVisible(c, input)) {
         video.push(segment(c, m, 0))
-        if (m.kind === 'video' && !videoMuted && !input.muted && !c.muted && c.volume > 0.0001) {
+        if (m.kind === 'video' && !isLaneMuted(c, input) && !input.muted && !c.muted && c.volume > 0.0001) {
           audio.push(segment(c, m, c.volume))
         }
       }
@@ -106,13 +136,13 @@ export function buildPlan(input: PlanInput, deps: PlanDeps = {}): ExportPlan {
     }
 
     if (c.track === 'audio' && m) {
-      if (!input.muted && !c.muted && !audioMuted) {
+      if (!input.muted && !c.muted && !isLaneMuted(c, input)) {
         audio.push(segment(c, m, c.volume))
       }
       continue
     }
 
-    if (c.track === 'text' && input.trackFlags.text.visible && c.text) {
+    if (c.track === 'text' && isLaneVisible(c, input) && c.text) {
       const { png, w, h } = raster({
         text: c.text,
         fontFamily: c.fontFamily,
@@ -126,14 +156,25 @@ export function buildPlan(input: PlanInput, deps: PlanDeps = {}): ExportPlan {
         bgColor: c.bgColor,
         bgOpacity: c.bgOpacity,
         opacity: c.opacity,
+        scale: c.scale,
+        scaleX: c.scaleX ?? 1,
+        scaleY: c.scaleY ?? 1,
+        flipH: !!c.flipH,
+        flipV: !!c.flipV,
         frameW: r.width,
         frameH: r.height
       })
       if (!png) continue
+      const cx = Math.round((c.x / 100) * r.width)
+      const cy = Math.round((c.y / 100) * r.height)
       overlays.push({
         png,
-        x: Math.round((c.x / 100) * r.width - w / 2),
-        y: Math.round((c.y / 100) * r.height - h / 2),
+        layer: c.layer ?? 1,
+        x: Math.round(cx - w / 2),
+        y: Math.round(cy - h / 2),
+        cx,
+        cy,
+        rotation: c.rotation,
         startMs: c.startMs,
         endMs: clipEndMs(c)
       })
@@ -159,6 +200,8 @@ export function buildPlan(input: PlanInput, deps: PlanDeps = {}): ExportPlan {
 
 /** Rasterise one styled text block to a transparent PNG using the DOM. */
 export function rasterizeTextBlock(spec: TextRasterSpec): { png: string; w: number; h: number } {
+  const sx = (spec.scale ?? 1) * (spec.scaleX ?? 1)
+  const sy = (spec.scale ?? 1) * (spec.scaleY ?? 1)
   const size = Math.max(8, Math.round((spec.fontSize * spec.frameW) / 1920))
   const strokeW = spec.strokeWidth * (spec.frameW / 1920)
   const lineH = Math.round(size * 1.22)
@@ -172,24 +215,30 @@ export function rasterizeTextBlock(spec: TextRasterSpec): { png: string; w: numb
     probe.font = font
     for (const l of lines) textW = Math.max(textW, probe.measureText(l || ' ').width)
   }
-  const w = Math.min(spec.frameW, Math.max(2, Math.ceil(textW + pad * 2)))
-  const h = Math.min(spec.frameH, Math.max(2, Math.ceil(lineH * lines.length + pad * 2)))
+  const baseW = Math.max(2, Math.ceil(textW + pad * 2))
+  const baseH = Math.max(2, Math.ceil(lineH * lines.length + pad * 2))
+  const w = Math.min(spec.frameW * 2, Math.max(2, Math.ceil(baseW * Math.abs(sx))))
+  const h = Math.min(spec.frameH * 2, Math.max(2, Math.ceil(baseH * Math.abs(sy))))
 
   const cv = document.createElement('canvas')
   cv.width = w
   cv.height = h
   const ctx = cv.getContext('2d')
   if (!ctx) return { png: '', w, h }
+  ctx.save()
+  ctx.translate(w / 2, h / 2)
+  ctx.scale((spec.flipH ? -1 : 1) * sx, (spec.flipV ? -1 : 1) * sy)
+  ctx.translate(-baseW / 2, -baseH / 2)
   ctx.globalAlpha = clamp(spec.opacity, 0, 1)
   if (spec.bgOpacity > 0) {
     ctx.fillStyle = withAlpha(spec.bgColor, spec.bgOpacity)
-    ctx.fillRect(0, 0, w, h)
+    ctx.fillRect(0, 0, baseW, baseH)
   }
   ctx.font = font
   ctx.textBaseline = 'middle'
   ctx.textAlign = spec.align
   ctx.lineJoin = 'round'
-  const anchorX = spec.align === 'left' ? pad : spec.align === 'right' ? w - pad : w / 2
+  const anchorX = spec.align === 'left' ? pad : spec.align === 'right' ? baseW - pad : baseW / 2
   const startY = pad + size * 0.5
   for (let i = 0; i < lines.length; i++) {
     const y = startY + i * lineH
@@ -201,6 +250,7 @@ export function rasterizeTextBlock(spec: TextRasterSpec): { png: string; w: numb
     ctx.fillStyle = spec.color
     ctx.fillText(lines[i], anchorX, y)
   }
+  ctx.restore()
   return { png: cv.toDataURL('image/png'), w, h }
 }
 

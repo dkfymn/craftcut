@@ -1,4 +1,5 @@
 import { createClip, uid } from './edit'
+import { assignLayer, laneEndMs } from './layers'
 import { useStudio, type MediaItem } from '../store'
 import { clipEndMs } from '../types'
 import { baseName } from './format'
@@ -9,24 +10,32 @@ export interface ImportSource {
   name: string
 }
 
+/** Where a freshly imported/inserted clip should land. */
+export interface DropTarget {
+  startMs?: number
+  /** Preferred stacking layer; promoted automatically when occupied. */
+  layer?: number
+}
+
 const KIND_OF = (info: { hasVideo: boolean; hasAudio: boolean }): 'video' | 'audio' | 'photo' =>
   info.hasVideo ? 'video' : info.hasAudio ? 'audio' : 'photo'
 
 const label = (kind: MediaItem['kind']): string =>
   kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image'
 
-/** End of the last clip already on a track, so new clips never overlap. */
-function trackEnd(track: 'video' | 'text' | 'audio'): number {
-  return useStudio
-    .getState()
-    .clips.filter((c) => c.track === track)
-    .reduce((end, c) => Math.max(end, clipEndMs(c)), 0)
+/** End of a lane, so new untargeted clips never overlap. */
+function laneEnd(layer: number, visual: boolean): number {
+  return laneEndMs(useStudio.getState().clips, visual ? 'visual' : 'audio', layer)
 }
 
-/** Bring sources into the pool and lay them end to end on their tracks. */
+/**
+ * Bring sources into the pool and place them on the timeline. When no explicit
+ * drop target is given, clips land end-to-end on their natural lane.
+ */
 export async function importSources(
   sources: ImportSource[],
-  onStatus: (msg: string) => void
+  onStatus: (msg: string) => void,
+  target?: DropTarget
 ): Promise<MediaItem[]> {
   if (sources.length === 0) {
     onStatus('Nothing to import')
@@ -34,6 +43,8 @@ export async function importSources(
   }
   const store = useStudio.getState
   const added: MediaItem[] = []
+  let cursor = target?.startMs
+
   for (const src of sources) {
     try {
       const info = await window.craftcut.probe(src.path)
@@ -51,18 +62,27 @@ export async function importSources(
         height: info.height,
         hasAudio: info.hasAudio
       })
-      const track: 'video' | 'audio' = kind === 'audio' ? 'audio' : 'video'
+      const visual = kind !== 'audio'
+      const preferredLayer = target?.layer ?? (visual ? 0 : -1)
       const lengthSec = kind === 'photo' ? 4 : info.duration > 0 ? info.duration : 5
       const lengthMs = Math.round(lengthSec * 1000)
-      const clip = createClip(kind, track, {
+      const startMs = cursor ?? laneEnd(preferredLayer, visual)
+
+      const draft = createClip(kind, visual ? 'video' : 'audio', {
         mediaId,
         name: baseName(src.name),
-        startMs: trackEnd(track),
+        startMs,
         durationMs: lengthMs,
         trimStartMs: 0,
-        trimEndMs: lengthMs
+        trimEndMs: lengthMs,
+        layer: preferredLayer
       })
+      const layer = assignLayer(store().clips, draft, preferredLayer)
+      const clip = { ...draft, layer }
       store().addClip(clip, false)
+      store().select(clip.id)
+      cursor = clipEndMs(clip)
+
       const item = store().media.find((m) => m.id === mediaId)
       if (item) added.push(item)
       onStatus(`Imported ${label(kind)} ${src.name}`)
@@ -101,18 +121,34 @@ async function hydrate(id: string, file: string, kind: MediaItem['kind'], durati
   }
 }
 
-/** Files dropped on the timeline: the browser exposes their path on disk. */
-export async function importFiles(files: File[], onStatus: (msg: string) => void): Promise<void> {
+/** Resolve real paths for File objects dropped from the OS file manager. */
+export function pathsForFiles(files: File[]): ImportSource[] {
   const sources: ImportSource[] = []
   for (const f of files) {
-    const path = (f as File & { path?: string }).path
-    if (path) sources.push({ path, name: f.name })
+    let p = ''
+    try {
+      p = window.craftcut.getPathForFile(f)
+    } catch {
+      p = ''
+    }
+    if (!p) p = (f as File & { path?: string }).path ?? ''
+    if (p) sources.push({ path: p, name: f.name })
   }
+  return sources
+}
+
+/** Files dropped on the media pool / timeline. */
+export async function importFiles(
+  files: File[],
+  onStatus: (msg: string) => void,
+  target?: DropTarget
+): Promise<void> {
+  const sources = pathsForFiles(files)
   if (sources.length === 0 && files.length > 0) {
     onStatus('Drop files from your file manager, or use Import Media')
     return
   }
-  await importSources(sources, onStatus)
+  await importSources(sources, onStatus, target)
 }
 
 /** Paths chosen in the main process's file dialog. */
@@ -123,23 +159,30 @@ export async function importPaths(paths: string[], onStatus: (msg: string) => vo
   )
 }
 
-/** Add a pool item to the timeline without re-importing. */
-export function addMediaToTimeline(mediaId: string, onStatus: (msg: string) => void): string | null {
+/** Insert a pool item on the timeline, honouring a drop target when given. */
+export function insertMediaAt(mediaId: string, onStatus: (msg: string) => void, target?: DropTarget): string | null {
   const store = useStudio.getState
   const m = store().media.find((x) => x.id === mediaId)
   if (!m) return null
-  const track: 'video' | 'audio' = m.kind === 'audio' ? 'audio' : 'video'
+  const visual = m.kind !== 'audio'
+  const preferredLayer = target?.layer ?? (visual ? 0 : -1)
   const lengthMs = m.kind === 'photo' ? 4000 : Math.round((m.duration > 0 ? m.duration : 5) * 1000)
-  const clip = createClip(m.kind, track, {
+  const startMs = target?.startMs ?? laneEnd(preferredLayer, visual)
+  const draft = createClip(m.kind, visual ? 'video' : 'audio', {
     id: uid('clip'),
     mediaId,
     name: m.name,
-    startMs: trackEnd(track),
+    startMs,
     durationMs: lengthMs,
-    trimEndMs: lengthMs
+    trimEndMs: lengthMs,
+    layer: preferredLayer
   })
-  store().addClip(clip)
-  store().select(clip.id)
+  store().placeClip(draft, preferredLayer)
   onStatus(`Added ${m.name} to the timeline`)
-  return clip.id
+  return draft.id
+}
+
+/** Add a pool item to the timeline end (legacy convenience). */
+export function addMediaToTimeline(mediaId: string, onStatus: (msg: string) => void): string | null {
+  return insertMediaAt(mediaId, onStatus)
 }

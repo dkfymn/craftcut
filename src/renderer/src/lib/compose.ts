@@ -1,8 +1,8 @@
 import type { RatioId } from '../types'
 import { ratioOf } from '../types'
 import type { Clip } from '../types'
-import type { MediaItem, TrackFlagMap } from '../store'
-import { combinedFilter, cssFilter } from './presets'
+import type { HoverPreview, MediaItem, TrackFlagMap } from '../store'
+import { combinedFilter, cssFilter, textPreset } from './presets'
 import { clamp } from './format'
 import { fitRect, placedRect, type Rect } from './edit'
 
@@ -13,8 +13,12 @@ export interface FrameState {
   media: MediaItem[]
   videos: Map<string, HTMLVideoElement>
   images: Map<string, HTMLImageElement>
-  trackFlags: TrackFlagMap
+  trackFlags?: TrackFlagMap
+  /** Optional per-lane visibility override: laneKey -> visible */
+  laneVisible?: (clip: Clip) => boolean
   backgroundColor: string
+  /** Temporary hover preview (filter / transition / text preset) from the library. */
+  hover?: HoverPreview | null
 }
 
 export function frameOf(ratio: RatioId): { w: number; h: number } {
@@ -24,7 +28,7 @@ export function frameOf(ratio: RatioId): { w: number; h: number } {
 
 const live = (c: Clip, t: number): boolean => t >= c.startMs && t < c.startMs + c.durationMs
 
-function hexToRgba(hex: string, alpha: number): string {
+export function hexToRgba(hex: string, alpha: number): string {
   const h = hex.replace('#', '')
   const full = h.length === 3 ? h.split('').map((x) => x + x).join('') : h
   const n = parseInt(full.slice(0, 6) || '000000', 16)
@@ -83,8 +87,7 @@ export function clipBaseRect(
   if (c.track === 'text') {
     if (!ctx) return { x: 0, y: 0, w: frameW * 0.4, h: frameH * 0.1 }
     const lay = layoutText(ctx, c, frameW, frameH)
-    const rect = placedRect(c, { x: 0, y: 0, w: lay.blockW, h: lay.blockH }, frameW, frameH)
-    return rect
+    return placedRect(c, { x: 0, y: 0, w: lay.blockW, h: lay.blockH }, frameW, frameH)
   }
   const m = c.mediaId ? media.find((x) => x.id === c.mediaId) : undefined
   if (!m) return null
@@ -135,7 +138,25 @@ export function layoutText(
   }
 }
 
-/** Draw one frame: background, active picture clips, then text overlays. */
+/** Apply a hover-text-preset on top of a text clip (preview only). */
+function withTextPreset(c: Clip, hover?: HoverPreview | null): Clip {
+  if (!hover || hover.kind !== 'textPreset') return c
+  if (c.track !== 'text') return c
+  const p = textPreset(hover.presetId)
+  if (!p) return c
+  return { ...c, ...(p.patch as Partial<Clip>) }
+}
+
+const visualOrder = (a: Clip, b: Clip): number => {
+  const la = a.layer ?? 0
+  const lb = b.layer ?? 0
+  if (la !== lb) return la - lb
+  // Text draws above picture inside the same layer.
+  if (a.track !== b.track) return a.track === 'text' ? 1 : -1
+  return a.startMs - b.startMs
+}
+
+/** Draw one frame: background, then visual layers bottom-to-top. */
 export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
   const { w: W, h: H } = frameOf(s.ratio)
   ctx.save()
@@ -145,69 +166,45 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
   ctx.fillStyle = s.backgroundColor
   ctx.fillRect(0, 0, W, H)
 
-  const act = s.clips.filter((c) => live(c, s.timeMs))
-
-  if (s.trackFlags.video.visible) {
-    for (const c of act) {
-      if (c.track !== 'video') continue
-      const m = c.mediaId ? s.media.find((x) => x.id === c.mediaId) : undefined
-      if (!m) continue
-      const el = m.kind === 'photo' ? s.images.get(m.id) : s.videos.get(m.id)
-      if (!el) continue
-      const { w: sw, h: sh } = sourceDim(m, el)
-      const base = fitRect(sw, sh, W, H)
-      const r = placedRect(c, base, W, H)
-      const cx = r.x + r.w / 2
-      const cy = r.y + r.h / 2
-      ctx.save()
-      ctx.globalAlpha = clipAlpha(c, s.timeMs)
-      ctx.filter = cssFilter(combinedFilter(c))
-      ctx.translate(cx, cy)
-      if (c.rotation) ctx.rotate((c.rotation * Math.PI) / 180)
-      try {
-        ctx.drawImage(el as CanvasImageSource, -r.w / 2, -r.h / 2, r.w, r.h)
-      } catch {
-        /* frame not ready */
-      }
-      ctx.restore()
-
-      const wash = transitionWash(c, s.timeMs)
-      if (wash) {
-        ctx.save()
-        ctx.globalAlpha = wash.alpha
-        ctx.fillStyle = wash.color
-        ctx.fillRect(r.x, r.y, r.w, r.h)
-        ctx.restore()
-      }
+  const visible = (c: Clip): boolean => {
+    if (c.track === 'audio') return false
+    if (s.laneVisible && !s.laneVisible(c)) return false
+    if (s.trackFlags) {
+      if (c.track === 'text' && !s.trackFlags.text.visible) return false
+      if (c.track === 'video' && !s.trackFlags.video.visible) return false
     }
+    return true
   }
 
-  if (s.trackFlags.text.visible) {
-    for (const c of act) {
-      if (c.track !== 'text') continue
+  const act = s.clips.filter((c) => live(c, s.timeMs) && visible(c)).sort(visualOrder)
+
+  for (const raw of act) {
+    const c = withTextPreset(raw, s.hover)
+    if (c.track === 'text') {
       if (!c.text) continue
       const lay = layoutText(ctx, c, W, H)
-      const r = placedRect(c, { x: 0, y: 0, w: lay.blockW, h: lay.blockH }, W, H)
-      const cx = r.x + r.w / 2
-      const cy = r.y + r.h / 2
+      const sx = (c.scale || 1) * (c.scaleX ?? 1)
+      const sy = (c.scale || 1) * (c.scaleY ?? 1)
+      const cx = (c.x / 100) * W
+      const cy = (c.y / 100) * H
       ctx.save()
       ctx.globalAlpha = clipAlpha(c, s.timeMs)
       ctx.translate(cx, cy)
       if (c.rotation) ctx.rotate((c.rotation * Math.PI) / 180)
-      const left = -r.w / 2
-      const top = -r.h / 2
+      ctx.scale((c.flipH ? -1 : 1) * sx, (c.flipV ? -1 : 1) * sy)
+      const left = -lay.blockW / 2
+      const top = -lay.blockH / 2
       if (c.bgOpacity > 0) {
         ctx.fillStyle = hexToRgba(c.bgColor, c.bgOpacity)
-        ctx.fillRect(left, top, r.w, r.h)
+        ctx.fillRect(left, top, lay.blockW, lay.blockH)
       }
       ctx.font = lay.font
       ctx.textBaseline = 'middle'
       ctx.textAlign = c.align === 'right' ? 'right' : c.align === 'left' ? 'left' : 'center'
       const pad = lay.size * 0.4
-      const anchorX = c.align === 'left' ? left + pad : c.align === 'right' ? left + r.w - pad : 0
+      const anchorX = c.align === 'left' ? left + pad : c.align === 'right' ? left + lay.blockW - pad : 0
       const strokeW = c.strokeWidth * (W / 1920)
-      const y0 = top - r.h / 2 + r.h / 2 // top of block
-      const startY = y0 + pad + lay.size * 0.5
+      const startY = top + pad + lay.size * 0.5
       ctx.lineJoin = 'round'
       for (let i = 0; i < lay.lines.length; i++) {
         const y = startY + i * lay.lineH
@@ -219,6 +216,38 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
         ctx.fillStyle = c.color
         ctx.fillText(lay.lines[i], anchorX, y)
       }
+      ctx.restore()
+      continue
+    }
+
+    const m = c.mediaId ? s.media.find((x) => x.id === c.mediaId) : undefined
+    if (!m) continue
+    const el = m.kind === 'photo' ? s.images.get(m.id) : s.videos.get(m.id)
+    if (!el) continue
+    const { w: sw, h: sh } = sourceDim(m, el)
+    const base = fitRect(sw, sh, W, H)
+    const r = placedRect(c, base, W, H)
+    const cx = r.x + r.w / 2
+    const cy = r.y + r.h / 2
+    ctx.save()
+    ctx.globalAlpha = clipAlpha(c, s.timeMs)
+    ctx.filter = cssFilter(combinedFilter(c))
+    ctx.translate(cx, cy)
+    if (c.rotation) ctx.rotate((c.rotation * Math.PI) / 180)
+    ctx.scale(c.flipH ? -1 : 1, c.flipV ? -1 : 1)
+    try {
+      ctx.drawImage(el as CanvasImageSource, -r.w / 2, -r.h / 2, r.w, r.h)
+    } catch {
+      /* frame not ready */
+    }
+    ctx.restore()
+
+    const wash = transitionWash(c, s.timeMs)
+    if (wash) {
+      ctx.save()
+      ctx.globalAlpha = wash.alpha
+      ctx.fillStyle = wash.color
+      ctx.fillRect(r.x, r.y, r.w, r.h)
       ctx.restore()
     }
   }

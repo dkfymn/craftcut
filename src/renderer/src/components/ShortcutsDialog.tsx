@@ -30,6 +30,7 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['← / →', 'Step one frame'],
       ['Home / End', 'Jump to start / end'],
       ['V', 'Select tool'],
+      ['Alt + drag', 'Bypass canvas guide snap'],
       ['+ / −', 'Zoom timeline in / out']
     ]
   }

@@ -17,7 +17,18 @@ import {
   atempoChain,
   sepiaFilter,
   useStudio,
-  defaultProject
+  defaultProject,
+  assignLayer,
+  clipsOverlap,
+  deriveLanes,
+  maxVisualLayer,
+  minAudioLayer,
+  laneEndMs,
+  buildGuides,
+  snapRect,
+  snapAngle,
+  combinedFilter,
+  applyHoverPreview
 } from '../tools/.tmp/logic.mjs'
 
 // ---------------------------------------------------------------------------
@@ -279,4 +290,185 @@ test('store split + duplicate work through the public API', () => {
   assert.ok(first)
   useStudio.getState().duplicate(c.id)
   assert.equal(useStudio.getState().clips.length, 3)
+})
+
+// ---------------------------------------------------------------------------
+// dynamic layers
+// ---------------------------------------------------------------------------
+test('clipsOverlap treats shared edges as non-overlapping', () => {
+  assert.equal(clipsOverlap({ startMs: 0, durationMs: 1000 }, { startMs: 1000, durationMs: 1000 }), false)
+  assert.equal(clipsOverlap({ startMs: 0, durationMs: 1001 }, { startMs: 1000, durationMs: 1000 }), true)
+})
+
+test('assignLayer keeps a free layer and promotes on overlap', () => {
+  const a = createClip('video', 'video', { id: 'a', startMs: 0, durationMs: 2000, layer: 0 })
+  const b = createClip('video', 'video', { id: 'b', startMs: 500, durationMs: 1000, layer: 0 })
+  assert.equal(assignLayer([a], b, 0), 1)
+  // non-overlapping clip stays where it was asked to land
+  const c = createClip('video', 'video', { id: 'c', startMs: 2000, durationMs: 1000, layer: 0 })
+  assert.equal(assignLayer([a], c, 0), 0)
+  // visual clips are clamped to >= 0
+  assert.equal(assignLayer([], createClip('video', 'video', { id: 'd' }), -4), 0)
+})
+
+test('assignLayer stacks audio downward from -1', () => {
+  const a = createClip('audio', 'audio', { id: 'a', startMs: 0, durationMs: 2000, layer: -1 })
+  const b = createClip('audio', 'audio', { id: 'b', startMs: 1000, durationMs: 2000, layer: -1 })
+  assert.equal(assignLayer([a], b, -1), -2)
+  assert.equal(assignLayer([], createClip('audio', 'audio', { id: 'c' }), 3), -1)
+})
+
+test('deriveLanes lists overlays, the main spine and audio lanes', () => {
+  const main = createClip('video', 'video', { id: 'm', startMs: 0, durationMs: 2000, layer: 0 })
+  const over = createClip('text', 'text', { id: 'o', startMs: 0, durationMs: 2000, layer: 2 })
+  const aud = createClip('audio', 'audio', { id: 'a', startMs: 0, durationMs: 2000, layer: -1 })
+  const lanes = deriveLanes([main, over, aud])
+  assert.deepEqual(
+    lanes.map((l) => `${l.kind}:${l.layer}`),
+    ['visual:2', 'visual:0', 'audio:-1']
+  )
+  const only = deriveLanes([main])
+  assert.deepEqual(only.map((l) => l.key), ['visual:0'])
+  assert.equal(maxVisualLayer([main, over]), 2)
+  assert.equal(minAudioLayer([aud]), -1)
+  assert.equal(laneEndMs([main, over], 'visual', 2), 2000)
+})
+
+test('store auto-promotes overlapping clips and keeps lane flags', () => {
+  useStudio.getState().newProject()
+  const a = createClip('video', 'video', { startMs: 0, durationMs: 3000, trimEndMs: 3000 })
+  useStudio.getState().addClip(a)
+  const b = createClip('video', 'video', { startMs: 1000, durationMs: 3000, trimEndMs: 3000 })
+  useStudio.getState().addClip(b)
+  const clips = useStudio.getState().clips
+  assert.equal(clips.find((c) => c.id === a.id).layer, 0)
+  assert.equal(clips.find((c) => c.id === b.id).layer, 1)
+  useStudio.getState().toggleLaneFlag('visual:1', 'visible')
+  assert.equal(useStudio.getState().laneFlags['visual:1'].visible, false)
+})
+
+test('v2 projects load as layer 0 (visual) / -1 (audio)', () => {
+  useStudio.getState().newProject()
+  const ok = useStudio.getState().load({
+    format: 'craftcut',
+    version: 2,
+    project: { name: 'Old', ratio: '16:9', fps: 30, backgroundColor: '#000000' },
+    clips: [
+      { id: 'v', kind: 'video', track: 'video', mediaId: 'm1', startMs: 0, durationMs: 1000, trimEndMs: 1000, text: '' },
+      { id: 'a', kind: 'audio', track: 'audio', mediaId: 'm2', startMs: 0, durationMs: 1000, trimEndMs: 1000, text: '' }
+    ],
+    trackFlags: flags
+  })
+  assert.ok(ok)
+  const clips = useStudio.getState().clips
+  assert.equal(clips.find((c) => c.id === 'v').layer, 0)
+  assert.equal(clips.find((c) => c.id === 'a').layer, -1)
+  assert.equal(clips.find((c) => c.id === 'v').flipH, false)
+  assert.ok(useStudio.getState().laneFlags['visual:0'])
+})
+
+// ---------------------------------------------------------------------------
+// canvas guides
+// ---------------------------------------------------------------------------
+test('buildGuides includes centre, edges, thirds and other layers', () => {
+  const g = buildGuides(1920, 1080, [{ x: 100, y: 100, w: 200, h: 100 }])
+  const xs = g.filter((l) => l.axis === 'x').map((l) => l.pos)
+  const ys = g.filter((l) => l.axis === 'y').map((l) => l.pos)
+  assert.ok(xs.includes(960) && xs.includes(0) && xs.includes(1920) && xs.includes(640))
+  assert.ok(ys.includes(540) && ys.includes(360) && ys.includes(100))
+})
+
+test('snapRect snaps the nearest edge and reports hits', () => {
+  const guides = buildGuides(1000, 1000, [])
+  // The box centre is 7px to the right of the frame centre, so it snaps left.
+  const near = snapRect({ x: 457, y: 100, w: 100, h: 100 }, guides, 8)
+  assert.equal(Math.round(near.dx), -7)
+  const far = snapRect({ x: 250, y: 250, w: 100, h: 100 }, guides, 4)
+  assert.equal(far.dx, 0)
+  assert.equal(far.dy, 0)
+})
+
+test('snapRect aligns to other layers', () => {
+  const other = [{ x: 700, y: 0, w: 100, h: 100 }]
+  const guides = buildGuides(1000, 1000, other)
+  const res = snapRect({ x: 698, y: 420, w: 102, h: 100 }, guides, 6)
+  assert.ok(Math.abs(res.dx) <= 6)
+})
+
+test('snapAngle snaps to 45° increments within tolerance', () => {
+  assert.deepEqual(snapAngle(43, 4), { angle: 45, snapped: true })
+  assert.deepEqual(snapAngle(20, 4), { angle: 20, snapped: false })
+  assert.equal(snapAngle(-178, 4).angle, -180)
+})
+
+// ---------------------------------------------------------------------------
+// colour + preview
+// ---------------------------------------------------------------------------
+test('combinedFilter folds temperature into hue and saturation', () => {
+  const neutral = createClip('video', 'video')
+  assert.equal(neutral.adjust.temperature, 0)
+  const warm = createClip('video', 'video', { adjust: { brightness: 0, contrast: 0, saturation: 1, temperature: 1, filterPreset: 'none' } })
+  const cool = createClip('video', 'video', { adjust: { brightness: 0, contrast: 0, saturation: 1, temperature: -1, filterPreset: 'none' } })
+  const fw = combinedFilter(warm)
+  const fc = combinedFilter(cool)
+  assert.ok(fw.hue < 0, 'warm shifts hue toward amber')
+  assert.ok(fc.hue > 0, 'cool shifts hue toward cyan')
+  assert.ok(fw.saturation > 1)
+})
+
+test('applyHoverPreview overrides one clip only', () => {
+  const a = createClip('video', 'video', { id: 'a' })
+  const b = createClip('video', 'video', { id: 'b' })
+  const list = [a, b]
+  const next = applyHoverPreview(list, { kind: 'filter', clipId: 'a', preset: 'noir' })
+  assert.equal(next.find((c) => c.id === 'a').adjust.filterPreset, 'noir')
+  assert.equal(next.find((c) => c.id === 'b').adjust.filterPreset, 'none')
+  assert.equal(applyHoverPreview(list, null), list)
+})
+
+// ---------------------------------------------------------------------------
+// multi-layer export
+// ---------------------------------------------------------------------------
+test('buildFfmpegArgs orders overlays by layer and applies flips', () => {
+  const low = seg({ layer: 0, file: '/tmp/low.mp4' })
+  const high = seg({ layer: 2, scale: 0.5, flipH: true, flipV: true })
+  const plan = {
+    output: 'o',
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    durationMs: 4000,
+    backgroundColor: '#000000',
+    video: [high, low],
+    audio: [],
+    overlays: [{ png: 'data:image/png;base64,AAAA', layer: 1, x: 10, y: 20, startMs: 0, endMs: 1000 }],
+    muted: false,
+    crf: 20
+  }
+  const args = buildFfmpegArgs(plan, ['/tmp/ov0.png'])
+  const graph = args[args.indexOf('-filter_complex') + 1]
+  // High layer (2) is composited last, so its overlay output is the final base.
+  assert.match(graph, /hflip/)
+  assert.match(graph, /vflip/)
+  const lastOverlay = graph.lastIndexOf('overlay=')
+  assert.ok(lastOverlay > graph.indexOf('o0]overlay='), 'layer ordering is ascending')
+})
+
+test('buildFfmpegArgs rotates clips with non-zero rotation', () => {
+  const plan = {
+    output: 'o',
+    width: 1080,
+    height: 1080,
+    fps: 30,
+    durationMs: 2000,
+    backgroundColor: '#000000',
+    video: [seg({ rotation: 90, layer: 0 })],
+    audio: [],
+    overlays: [],
+    muted: false,
+    crf: 20
+  }
+  const graph = buildFfmpegArgs(plan, [])[buildFfmpegArgs(plan, []).indexOf('-filter_complex') + 1]
+  assert.match(graph, /rotate=1\.57080/)
+  assert.match(graph, /overlay_w\/2/)
 })

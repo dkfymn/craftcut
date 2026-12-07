@@ -32,15 +32,24 @@ export function filterParams(id: FilterPreset): FilterParams {
   return (FILTER_PRESETS.find((f) => f.id === id) ?? FILTER_PRESETS[0]).params
 }
 
-/** Combine a clip's manual adjust with its filter preset into one param set. */
+/**
+ * Combine a clip's manual adjust (including temperature) with its filter
+ * preset into one param set shared by Canvas preview and FFmpeg export.
+ */
 export function combinedFilter(clip: Clip): FilterParams {
   const p = filterParams(clip.adjust.filterPreset)
+  const temp = clamp(clip.adjust.temperature ?? 0, -1, 1)
+  // Warm (+temp) nudges hue slightly toward amber and adds subtle sepia;
+  // Cool (-temp) shifts hue toward blue-cyan.
+  const tempHue = temp * -18
+  const tempSepia = temp > 0 ? temp * 0.22 : 0
+  const tempSat = 1 + Math.abs(temp) * 0.12
   return {
     brightness: clamp(clip.adjust.brightness + p.brightness, -1, 1),
     contrast: clamp(clip.adjust.contrast + p.contrast, -1, 1),
-    saturation: clamp(clip.adjust.saturation * p.saturation, 0, 3),
-    hue: p.hue,
-    sepia: p.sepia
+    saturation: clamp(clip.adjust.saturation * p.saturation * tempSat, 0, 3),
+    hue: clamp(p.hue + tempHue, -180, 180),
+    sepia: clamp(p.sepia + tempSepia, 0, 1)
   }
 }
 
@@ -50,7 +59,7 @@ export function cssFilter(p: FilterParams): string {
   if (p.brightness) parts.push(`brightness(${(1 + p.brightness).toFixed(3)})`)
   if (p.contrast) parts.push(`contrast(${(1 + p.contrast).toFixed(3)})`)
   if (p.saturation !== 1) parts.push(`saturate(${p.saturation.toFixed(3)})`)
-  if (p.hue) parts.push(`hue-rotate(${p.hue}deg)`)
+  if (p.hue) parts.push(`hue-rotate(${p.hue.toFixed(1)}deg)`)
   if (p.sepia) parts.push(`sepia(${p.sepia.toFixed(3)})`)
   return parts.length ? parts.join(' ') : 'none'
 }

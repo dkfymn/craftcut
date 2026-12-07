@@ -25,6 +25,7 @@ export default function ExportDialog(p: {
   const media = useStudio((s) => s.media)
   const project = useStudio((s) => s.project)
   const trackFlags = useStudio((s) => s.trackFlags)
+  const laneFlags = useStudio((s) => s.laneFlags)
 
   const r = ratioOf(project.ratio)
   const totalMs = durationMs(clips)
@@ -51,10 +52,11 @@ export default function ExportDialog(p: {
         clips,
         media,
         trackFlags,
+        laneFlags,
         muted: p.muted,
         crf
       }),
-    [output, project, clips, media, trackFlags, p.muted, crf]
+    [output, project, clips, media, trackFlags, laneFlags, p.muted, crf]
   )
 
   useEffect(() => {

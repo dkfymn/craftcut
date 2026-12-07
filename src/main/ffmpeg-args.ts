@@ -7,6 +7,7 @@ export type TransitionKind = 'none' | 'crossfade' | 'fadeBlack' | 'fadeWhite'
 
 export interface ExportSegment {
   file: string
+  layer?: number
   startMs: number
   trimStartMs: number
   trimEndMs: number
@@ -26,6 +27,10 @@ export interface ExportSegment {
   sw: number
   sh: number
   scale: number
+  scaleX?: number
+  scaleY?: number
+  flipH?: boolean
+  flipV?: boolean
   x: number
   y: number
   rotation: number
@@ -34,8 +39,12 @@ export interface ExportSegment {
 
 export interface ExportOverlay {
   png: string
+  layer?: number
   x: number
   y: number
+  cx?: number
+  cy?: number
+  rotation?: number
   startMs: number
   endMs: number
 }
@@ -104,6 +113,15 @@ export function atempoChain(speed: number): string[] {
   return stages
 }
 
+interface CompositorStep {
+  kind: 'video' | 'overlay'
+  layer: number
+  startMs: number
+  order: number
+  video?: { seg: ExportSegment; inputIdx: number; idx: number }
+  overlay?: { ov: ExportOverlay; inputIdx: number; idx: number }
+}
+
 export function buildFfmpegArgs(plan: ExportPlan, overlayFiles: string[]): string[] {
   const W = Math.max(2, Math.round(plan.width))
   const H = Math.max(2, Math.round(plan.height))
@@ -157,54 +175,112 @@ export function buildFfmpegArgs(plan: ExportPlan, overlayFiles: string[]): strin
 
   filters.push(`color=c=${bg}:s=${W}x${H}:r=${FPS}:d=${round2(DUR_S)},format=yuv420p[base]`)
 
+  // Merge visual media segments and text overlays into a single layer-sorted
+  // overlay chain so higher layers always composite above lower ones.
+  const steps: CompositorStep[] = []
+  plan.video.forEach((seg, i) => {
+    steps.push({
+      kind: 'video',
+      layer: seg.layer ?? 0,
+      startMs: seg.startMs,
+      order: i,
+      video: { seg, inputIdx: videoInputs[i], idx: i }
+    })
+  })
+  plan.overlays.forEach((ov, i) => {
+    steps.push({
+      kind: 'overlay',
+      layer: ov.layer ?? 1,
+      startMs: ov.startMs,
+      order: plan.video.length + i,
+      overlay: { ov, inputIdx: overlayInputs[i], idx: i }
+    })
+  })
+  steps.sort((a, b) => {
+    if (a.layer !== b.layer) return a.layer - b.layer
+    if (a.kind !== b.kind) return a.kind === 'video' ? -1 : 1
+    if (a.startMs !== b.startMs) return a.startMs - b.startMs
+    return a.order - b.order
+  })
+
   let current = 'base'
-  plan.video.forEach((seg, i) => {
-    const idx = videoInputs[i]
-    const dur = Math.max(0.04, sec(seg.durationMs))
-    const fit = fitSize(seg.sw, seg.sh, W, H)
-    const dw = Math.max(2, Math.round(fit.w * (seg.scale || 1)))
-    const dh = Math.max(2, Math.round(fit.h * (seg.scale || 1)))
-    const posX = Math.round((seg.x / 100) * W - dw / 2)
-    const posY = Math.round((seg.y / 100) * H - dh / 2)
+  for (const step of steps) {
+    if (step.kind === 'video' && step.video) {
+      const { seg, inputIdx, idx } = step.video
+      const dur = Math.max(0.04, sec(seg.durationMs))
+      const fit = fitSize(seg.sw, seg.sh, W, H)
+      const dw = Math.max(2, Math.round(fit.w * (seg.scale || 1) * (seg.scaleX ?? 1)))
+      const dh = Math.max(2, Math.round(fit.h * (seg.scale || 1) * (seg.scaleY ?? 1)))
+      const cx = Math.round((seg.x / 100) * W)
+      const cy = Math.round((seg.y / 100) * H)
+      const posX = Math.round(cx - dw / 2)
+      const posY = Math.round(cy - dh / 2)
 
-    const chain: string[] = []
-    if (!seg.isImage) chain.push(`setpts=(PTS-STARTPTS)/${round2(Math.max(0.25, Math.min(4, seg.speed || 1)))}`)
-    chain.push(`scale=${dw}:${dh}`, 'setsar=1')
-    chain.push(
-      `eq=brightness=${round2(seg.brightness)}:contrast=${round2(1 + seg.contrast)}:saturation=${round2(seg.saturation)}`
-    )
-    if (seg.hue) chain.push(`hue=h=${round2(seg.hue)}`)
-    if (seg.sepia > 0.001) chain.push(sepiaFilter(seg.sepia))
-    chain.push('format=rgba')
-    if (seg.opacity < 0.999) chain.push(`colorchannelmixer=aa=${round2(Math.max(0, seg.opacity))}`)
-    if (seg.fadeInMs > 0) chain.push(`fade=t=in:st=0:d=${round2(sec(seg.fadeInMs))}:alpha=1`)
-    if (seg.fadeOutMs > 0)
-      chain.push(`fade=t=out:st=${round2(Math.max(0, dur - sec(seg.fadeOutMs)))}:d=${round2(sec(seg.fadeOutMs))}:alpha=1`)
-    if (seg.transitionIn.kind === 'crossfade' && seg.transitionIn.durationMs > 0) {
-      chain.push(`fade=t=in:st=0:d=${round2(sec(seg.transitionIn.durationMs))}:alpha=1`)
+      const chain: string[] = []
+      if (!seg.isImage) chain.push(`setpts=(PTS-STARTPTS)/${round2(Math.max(0.25, Math.min(4, seg.speed || 1)))}`)
+      chain.push(`scale=${dw}:${dh}`, 'setsar=1')
+      if (seg.flipH) chain.push('hflip')
+      if (seg.flipV) chain.push('vflip')
+      chain.push(
+        `eq=brightness=${round2(seg.brightness)}:contrast=${round2(1 + seg.contrast)}:saturation=${round2(seg.saturation)}`
+      )
+      if (seg.hue) chain.push(`hue=h=${round2(seg.hue)}`)
+      if (seg.sepia > 0.001) chain.push(sepiaFilter(seg.sepia))
+      chain.push('format=rgba')
+      if (Math.abs(seg.rotation || 0) > 0.05) {
+        const rad = ((seg.rotation * Math.PI) / 180).toFixed(5)
+        chain.push(`rotate=${rad}:c=none:ow='rotw(${rad})':oh='roth(${rad})'`)
+      }
+      if (seg.opacity < 0.999) chain.push(`colorchannelmixer=aa=${round2(Math.max(0, seg.opacity))}`)
+      if (seg.fadeInMs > 0) chain.push(`fade=t=in:st=0:d=${round2(sec(seg.fadeInMs))}:alpha=1`)
+      if (seg.fadeOutMs > 0)
+        chain.push(`fade=t=out:st=${round2(Math.max(0, dur - sec(seg.fadeOutMs)))}:d=${round2(sec(seg.fadeOutMs))}:alpha=1`)
+      if (seg.transitionIn.kind === 'crossfade' && seg.transitionIn.durationMs > 0) {
+        chain.push(`fade=t=in:st=0:d=${round2(sec(seg.transitionIn.durationMs))}:alpha=1`)
+      }
+      chain.push(`setpts=PTS+${round2(sec(seg.startMs ?? 0))}/TB`)
+
+      filters.push(`[${inputIdx}:v]${chain.join(',')}[v${idx}]`)
+      const ox = Math.abs(seg.rotation || 0) > 0.05 ? `${cx}-overlay_w/2` : `${posX}`
+      const oy = Math.abs(seg.rotation || 0) > 0.05 ? `${cy}-overlay_h/2` : `${posY}`
+      filters.push(`[${current}][v${idx}]overlay=x=${ox}:y=${oy}:eof_action=pass:repeatlast=0:format=auto[o${idx}]`)
+      current = `o${idx}`
+
+      if (
+        (seg.transitionIn.kind === 'fadeBlack' || seg.transitionIn.kind === 'fadeWhite') &&
+        seg.transitionIn.durationMs > 0
+      ) {
+        const color = seg.transitionIn.kind === 'fadeWhite' ? 'white' : 'black'
+        const d = sec(seg.transitionIn.durationMs)
+        const start = sec(seg.startMs)
+        filters.push(
+          `color=c=${color}:s=${W}x${H}:d=${round2(d)},format=rgba,fade=t=out:st=0:d=${round2(d)}:alpha=1[wash${idx}]`
+        )
+        filters.push(
+          `[${current}][wash${idx}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:enable='between(t,${round2(start)},${round2(start + d)})'[ow${idx}]`
+        )
+        current = `ow${idx}`
+      }
+    } else if (step.kind === 'overlay' && step.overlay) {
+      const { ov, inputIdx, idx } = step.overlay
+      const label = `ov${idx}`
+      const rot = ov.rotation ?? 0
+      const chain = ['format=rgba']
+      if (Math.abs(rot) > 0.05) {
+        const rad = ((rot * Math.PI) / 180).toFixed(5)
+        chain.push(`rotate=${rad}:c=none:ow='rotw(${rad})':oh='roth(${rad})'`)
+      }
+      chain.push(`setpts=PTS-STARTPTS+${round2(sec(ov.startMs))}/TB`)
+      filters.push(`[${inputIdx}:v]${chain.join(',')}[${label}]`)
+      const out = `ob${idx}`
+      const ox = Math.abs(rot) > 0.05 && ov.cx != null ? `${Math.round(ov.cx)}-overlay_w/2` : `${Math.round(ov.x)}`
+      const oy = Math.abs(rot) > 0.05 && ov.cy != null ? `${Math.round(ov.cy)}-overlay_h/2` : `${Math.round(ov.y)}`
+      filters.push(
+        `[${current}][${label}]overlay=x=${ox}:y=${oy}:eof_action=pass:repeatlast=0:enable='between(t,${round2(sec(ov.startMs))},${round2(sec(ov.endMs))})'[${out}]`
+      )
+      current = out
     }
-    chain.push(`setpts=PTS+${round2(sec(seg.startMs))}/TB`)
-
-    filters.push(`[${idx}:v]${chain.join(',')}[v${i}]`)
-    filters.push(`[${current}][v${i}]overlay=x=${posX}:y=${posY}:eof_action=pass:repeatlast=0:format=auto[o${i}]`)
-    current = `o${i}`
-  })
-
-  // Fade-to-black/white transitions as colour washes.
-  plan.video.forEach((seg, i) => {
-    if (seg.transitionIn.kind !== 'fadeBlack' && seg.transitionIn.kind !== 'fadeWhite') return
-    if (seg.transitionIn.durationMs <= 0) return
-    const color = seg.transitionIn.kind === 'fadeWhite' ? 'white' : 'black'
-    const d = sec(seg.transitionIn.durationMs)
-    const start = sec(seg.startMs)
-    filters.push(
-      `color=c=${color}:s=${W}x${H}:d=${round2(d)},format=rgba,fade=t=out:st=0:d=${round2(d)}:alpha=1[wash${i}]`
-    )
-    filters.push(
-      `[${current}][wash${i}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:enable='between(t,${round2(start)},${round2(start + d)})'[ow${i}]`
-    )
-    current = `ow${i}`
-  })
+  }
 
   let audioOut: string | null = null
   const audioLabels: string[] = []
@@ -243,17 +319,6 @@ export function buildFfmpegArgs(plan: ExportPlan, overlayFiles: string[]): strin
     filters.push(`[${audioOut}]apad,atrim=duration=${round2(DUR_S)}[aout]`)
     audioOut = 'aout'
   }
-
-  plan.overlays.forEach((ov, i) => {
-    const idx = overlayInputs[i]
-    const label = `ov${i}`
-    filters.push(`[${idx}:v]setpts=PTS-STARTPTS+${round2(sec(ov.startMs))}/TB[${label}]`)
-    const out = `ob${i}`
-    filters.push(
-      `[${current}][${label}]overlay=x=${Math.round(ov.x)}:y=${Math.round(ov.y)}:eof_action=pass:repeatlast=0:enable='between(t,${round2(sec(ov.startMs))},${round2(sec(ov.endMs))})'[${out}]`
-    )
-    current = out
-  })
 
   filters.push(`[${current}]format=yuv420p[vout]`)
 

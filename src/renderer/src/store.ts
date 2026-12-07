@@ -1,7 +1,23 @@
 import { create } from 'zustand'
-import type { Clip, ClipKind, Fps, RatioId, TrackKind, TransitionKind, FilterPreset } from './types'
-import { clipEndMs } from './types'
-import { createClip, duplicateClip, splitAt, uid, durationMs as durationOfClips } from './lib/edit'
+import type {
+  Clip,
+  ClipKind,
+  FilterPreset,
+  Fps,
+  RatioId,
+  TrackKind,
+  TransitionKind
+} from './types'
+import { clipEndMs, laneKey, laneOfClip } from './types'
+import {
+  createClip,
+  duplicateClip,
+  durationMs as durationOfClips,
+  normalizeClip,
+  splitAt,
+  uid
+} from './lib/edit'
+import { assignLayer } from './lib/layers'
 import { textPreset } from './lib/presets'
 
 export type { Clip, ClipKind, RatioId, TrackKind }
@@ -23,7 +39,7 @@ export interface MediaItem {
   peaks?: number[]
 }
 
-/** Per-track switches: `visible` drops the track's picture, `muted` its sound. */
+/** Per-lane / per-track switches: `visible` drops picture, `muted` drops sound. */
 export interface TrackFlags {
   visible: boolean
   muted: boolean
@@ -31,6 +47,7 @@ export interface TrackFlags {
 }
 
 export type TrackFlagMap = Record<TrackKind, TrackFlags>
+export type LaneFlagMap = Record<string, TrackFlags>
 
 export const TRACK_KINDS: TrackKind[] = ['video', 'text', 'audio']
 
@@ -40,6 +57,17 @@ export function defaultTrackFlags(): TrackFlagMap {
     text: { visible: true, muted: false, locked: false },
     audio: { visible: true, muted: false, locked: false }
   }
+}
+
+export function defaultLaneFlags(): LaneFlagMap {
+  return {
+    'visual:0': { visible: true, muted: false, locked: false },
+    'audio:-1': { visible: true, muted: false, locked: false }
+  }
+}
+
+export function getLaneFlags(laneFlags: LaneFlagMap, key: string): TrackFlags {
+  return laneFlags[key] ?? { visible: true, muted: false, locked: false }
 }
 
 export interface Project {
@@ -53,10 +81,26 @@ export function defaultProject(): Project {
   return { name: 'Untitled Project', ratio: '16:9', fps: 30, backgroundColor: '#000000' }
 }
 
+/** Temporary hover preview applied to one clip on the live Player canvas. */
+export type HoverPreview =
+  | { kind: 'filter'; clipId: string; preset: FilterPreset }
+  | { kind: 'transition'; clipId: string; transition: TransitionKind }
+  | { kind: 'textPreset'; presetId: string }
+
+/** Shared in-app drag payload so HTML5 drags stay reliable across Chromium/Linux. */
+export type DragAssetPayload =
+  | { kind: 'media'; mediaId: string }
+  | { kind: 'text'; presetId: string }
+  | { kind: 'transition'; transition: TransitionKind }
+  | { kind: 'filter'; preset: FilterPreset }
+
+export type GridMode = 'off' | 'thirds' | 'safe'
+
 interface Snapshot {
   clips: Clip[]
   project: Project
   trackFlags: TrackFlagMap
+  laneFlags: LaneFlagMap
 }
 
 export interface EditorState {
@@ -67,18 +111,23 @@ export interface EditorState {
   media: MediaItem[]
   clips: Clip[]
   trackFlags: TrackFlagMap
+  laneFlags: LaneFlagMap
 
   // --- transient -----------------------------------------------------------
   playheadMs: number
   selection: string | null
   past: Snapshot[]
   future: Snapshot[]
+  hoverPreview: HoverPreview | null
+  dragAsset: DragAssetPayload | null
 
   // UI preferences shared across panels.
   zoom: number
   snap: boolean
   autoRipple: boolean
   leftTab: string
+  gridMode: GridMode
+  uniformScale: boolean
 
   // --- actions -------------------------------------------------------------
   setProject: (patch: Partial<Project>) => void
@@ -86,21 +135,29 @@ export interface EditorState {
   toggleSnap: () => void
   toggleRipple: () => void
   setLeftTab: (tab: string) => void
+  cycleGridMode: () => void
+  setGridMode: (mode: GridMode) => void
+  toggleUniformScale: () => void
+  setHoverPreview: (hover: HoverPreview | null) => void
+  setDragAsset: (payload: DragAssetPayload | null) => void
 
   addMedia: (item: Omit<MediaItem, 'id' | 'thumb'>) => string
   updateMedia: (id: string, patch: Partial<MediaItem>) => void
 
   addClip: (clip: Clip, record?: boolean) => void
   addClips: (clips: Clip[]) => void
+  placeClip: (clip: Clip, preferredLayer?: number, record?: boolean) => Clip
   updateClip: (id: string, patch: Partial<Clip>, record?: boolean) => void
+  moveClipTo: (id: string, startMs: number, preferredLayer: number, record?: boolean) => void
   removeClip: (id: string) => void
   splitClip: (id: string, atMs: number) => void
   duplicate: (id: string) => void
-  addTextPreset: (presetId: string) => void
+  addTextPreset: (presetId: string, atMs?: number, preferredLayer?: number) => void
   applyTransition: (id: string, kind: TransitionKind) => void
   applyFilter: (id: string, preset: FilterPreset) => void
 
   toggleTrackFlag: (track: TrackKind, key: keyof TrackFlags) => void
+  toggleLaneFlag: (key: string, flag: keyof TrackFlags) => void
   setPlayhead: (ms: number) => void
   select: (id: string | null) => void
 
@@ -118,6 +175,12 @@ function cloneClip(c: Clip): Clip {
   return { ...c, transitionIn: { ...c.transitionIn }, adjust: { ...c.adjust } }
 }
 
+function cloneLaneFlags(map: LaneFlagMap): LaneFlagMap {
+  const out: LaneFlagMap = {}
+  for (const [k, v] of Object.entries(map)) out[k] = { ...v }
+  return out
+}
+
 function snapshot(s: EditorState): Snapshot {
   return {
     clips: s.clips.map(cloneClip),
@@ -126,7 +189,8 @@ function snapshot(s: EditorState): Snapshot {
       video: { ...s.trackFlags.video },
       text: { ...s.trackFlags.text },
       audio: { ...s.trackFlags.audio }
-    }
+    },
+    laneFlags: cloneLaneFlags(s.laneFlags)
   }
 }
 
@@ -136,6 +200,18 @@ function commit(s: EditorState): Partial<EditorState> {
     future: [],
     dirty: true
   }
+}
+
+/** Pure helper used by compositor to preview hover cards without mutating store. */
+export function applyHoverPreview(clips: Clip[], hover: HoverPreview | null): Clip[] {
+  if (!hover || hover.kind === 'textPreset') return clips
+  return clips.map((c) => {
+    if (c.id !== hover.clipId) return c
+    if (hover.kind === 'filter') {
+      return { ...c, adjust: { ...c.adjust, filterPreset: hover.preset } }
+    }
+    return { ...c, transitionIn: { ...c.transitionIn, kind: hover.transition } }
+  })
 }
 
 const LAST_TEXT_END = (clips: Clip[]): number =>
@@ -148,22 +224,35 @@ export const useStudio = create<EditorState>((set, get) => ({
   media: [],
   clips: [],
   trackFlags: defaultTrackFlags(),
+  laneFlags: defaultLaneFlags(),
 
   playheadMs: 0,
   selection: null,
   past: [],
   future: [],
+  hoverPreview: null,
+  dragAsset: null,
 
   zoom: 60,
   snap: true,
   autoRipple: false,
   leftTab: 'media',
+  gridMode: 'off',
+  uniformScale: true,
 
   setProject: (patch) => set((s) => ({ ...commit(s), project: { ...s.project, ...patch } })),
   setZoom: (pps) => set({ zoom: Math.max(6, Math.min(600, Math.round(pps))) }),
   toggleSnap: () => set((s) => ({ snap: !s.snap })),
   toggleRipple: () => set((s) => ({ autoRipple: !s.autoRipple })),
   setLeftTab: (tab) => set({ leftTab: tab }),
+  cycleGridMode: () =>
+    set((s) => ({
+      gridMode: s.gridMode === 'off' ? 'thirds' : s.gridMode === 'thirds' ? 'safe' : 'off'
+    })),
+  setGridMode: (gridMode) => set({ gridMode }),
+  toggleUniformScale: () => set((s) => ({ uniformScale: !s.uniformScale })),
+  setHoverPreview: (hoverPreview) => set({ hoverPreview }),
+  setDragAsset: (dragAsset) => set({ dragAsset }),
 
   addMedia: (item) => {
     const id = uid('media')
@@ -175,16 +264,54 @@ export const useStudio = create<EditorState>((set, get) => ({
     set((s) => ({ media: s.media.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
 
   addClip: (clip, record = true) =>
-    set((s) => (record ? { ...commit(s), clips: [...s.clips, clip] } : { clips: [...s.clips, clip], dirty: true })),
+    set((s) => {
+      const layer = assignLayer(s.clips, clip, clip.layer)
+      const placed = { ...clip, layer }
+      return record
+        ? { ...commit(s), clips: [...s.clips, placed] }
+        : { clips: [...s.clips, placed], dirty: true }
+    }),
 
-  addClips: (clips) =>
-    set((s) => ({ ...commit(s), clips: [...s.clips, ...clips] })),
+  addClips: (incoming) =>
+    set((s) => {
+      const next = [...s.clips]
+      for (const c of incoming) {
+        const layer = assignLayer(next, c, c.layer)
+        next.push({ ...c, layer })
+      }
+      return { ...commit(s), clips: next }
+    }),
+
+  placeClip: (clip, preferredLayer, record = true) => {
+    const s = get()
+    const layer = assignLayer(s.clips, clip, preferredLayer ?? clip.layer)
+    const placed: Clip = { ...clip, layer }
+    set(
+      record
+        ? { ...commit(s), clips: [...s.clips, placed], selection: placed.id }
+        : { clips: [...s.clips, placed], selection: placed.id, dirty: true }
+    )
+    return placed
+  },
 
   updateClip: (id, patch, record = true) =>
     set((s) => ({
       ...(record ? commit(s) : { dirty: true }),
       clips: s.clips.map((c) => (c.id === id ? { ...c, ...patch } : c))
     })),
+
+  moveClipTo: (id, startMs, preferredLayer, record = false) =>
+    set((s) => {
+      const cur = s.clips.find((c) => c.id === id)
+      if (!cur) return {}
+      const cleanStart = Math.max(0, Math.round(startMs))
+      const candidate = { ...cur, startMs: cleanStart }
+      const layer = assignLayer(s.clips, candidate, preferredLayer)
+      return {
+        ...(record ? commit(s) : { dirty: true }),
+        clips: s.clips.map((c) => (c.id === id ? { ...c, startMs: cleanStart, layer } : c))
+      }
+    }),
 
   removeClip: (id) =>
     set((s) => ({
@@ -204,18 +331,24 @@ export const useStudio = create<EditorState>((set, get) => ({
     const s = get()
     const res = duplicateClip(s.clips, id)
     if (!res) return
+    const last = res.clips[res.clips.length - 1]
+    const layer = assignLayer(s.clips, last, last.layer)
+    res.clips[res.clips.length - 1] = { ...last, layer }
     set({ ...commit(s), clips: res.clips, selection: res.id })
   },
 
-  addTextPreset: (presetId) => {
+  addTextPreset: (presetId, atMs, preferredLayer = 1) => {
     const s = get()
     const preset = textPreset(presetId) ?? textPreset('default')
     if (!preset) return
-    const clip = createClip('text', 'text', {
+    const draft = createClip('text', 'text', {
       ...preset.patch,
-      startMs: s.playheadMs,
-      durationMs: 3000
+      startMs: atMs ?? s.playheadMs,
+      durationMs: 3000,
+      layer: preferredLayer
     })
+    const layer = assignLayer(s.clips, draft, preferredLayer)
+    const clip = { ...draft, layer }
     set({ ...commit(s), clips: [...s.clips, clip], selection: clip.id })
   },
 
@@ -223,7 +356,9 @@ export const useStudio = create<EditorState>((set, get) => ({
     const s = get()
     set({
       ...commit(s),
-      clips: s.clips.map((c) => (c.id === id ? { ...c, transitionIn: { ...c.transitionIn, kind } } : c))
+      clips: s.clips.map((c) =>
+        c.id === id ? { ...c, transitionIn: { ...c.transitionIn, kind } } : c
+      )
     })
   },
 
@@ -246,6 +381,18 @@ export const useStudio = create<EditorState>((set, get) => ({
       }
     })),
 
+  toggleLaneFlag: (key, flag) =>
+    set((s) => {
+      const cur = getLaneFlags(s.laneFlags, key)
+      return {
+        ...commit(s),
+        laneFlags: {
+          ...s.laneFlags,
+          [key]: { ...cur, [flag]: !cur[flag] }
+        }
+      }
+    }),
+
   setPlayhead: (ms) => set({ playheadMs: Math.max(0, ms) }),
   select: (id) => set({ selection: id }),
 
@@ -259,6 +406,7 @@ export const useStudio = create<EditorState>((set, get) => ({
         clips: prev.clips,
         project: prev.project,
         trackFlags: prev.trackFlags,
+        laneFlags: prev.laneFlags,
         past: s.past.slice(0, -1),
         future: [snapshot(s), ...s.future],
         selection: null,
@@ -274,6 +422,7 @@ export const useStudio = create<EditorState>((set, get) => ({
         clips: next.clips,
         project: next.project,
         trackFlags: next.trackFlags,
+        laneFlags: next.laneFlags,
         past: [...s.past, snapshot(s)],
         future: s.future.slice(1),
         selection: null,
@@ -288,10 +437,24 @@ export const useStudio = create<EditorState>((set, get) => ({
       name?: string
       fps?: Fps
       media?: MediaItem[]
-      clips?: Clip[]
+      clips?: Array<Partial<Clip> & Pick<Clip, 'id' | 'kind' | 'track'>>
       trackFlags?: TrackFlagMap
+      laneFlags?: LaneFlagMap
     } | null
     if (!d || typeof d !== 'object') return false
+    const normalizedClips = (d.clips ?? []).map((c) => normalizeClip(c))
+    const tf = d.trackFlags ?? defaultTrackFlags()
+    const lf: LaneFlagMap = d.laneFlags ? cloneLaneFlags(d.laneFlags) : defaultLaneFlags()
+    if (!d.laneFlags) {
+      lf[laneKey('video', 0)] = { ...tf.video }
+      lf[laneKey('audio', -1)] = { ...tf.audio }
+      for (const c of normalizedClips) {
+        const k = laneOfClip(c)
+        if (!lf[k]) {
+          lf[k] = c.track === 'text' ? { ...tf.text } : c.track === 'audio' ? { ...tf.audio } : { ...tf.video }
+        }
+      }
+    }
     set((s) => ({
       ...commit(s),
       project: {
@@ -302,8 +465,9 @@ export const useStudio = create<EditorState>((set, get) => ({
         ...(d.fps ? { fps: d.fps } : {})
       },
       media: d.media ?? [],
-      clips: (d.clips ?? []).map(cloneClip),
-      trackFlags: d.trackFlags ?? defaultTrackFlags(),
+      clips: normalizedClips,
+      trackFlags: tf,
+      laneFlags: lf,
       playheadMs: 0,
       selection: null,
       projectPath: s.projectPath
@@ -319,6 +483,7 @@ export const useStudio = create<EditorState>((set, get) => ({
       media: [],
       clips: [],
       trackFlags: defaultTrackFlags(),
+      laneFlags: defaultLaneFlags(),
       playheadMs: 0,
       selection: null,
       dirty: false
@@ -331,10 +496,11 @@ export const useStudio = create<EditorState>((set, get) => ({
     return JSON.stringify(
       {
         format: 'craftcut',
-        version: 2,
+        version: 3,
         app: 'CraftCut',
         project: s.project,
         trackFlags: s.trackFlags,
+        laneFlags: s.laneFlags,
         media: s.media.map((m) => ({ ...m, peaks: undefined })),
         clips: s.clips
       },

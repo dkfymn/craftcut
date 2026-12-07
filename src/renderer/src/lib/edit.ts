@@ -20,6 +20,7 @@ export function createClip(kind: ClipKind, track: TrackKind, overrides: Partial<
     kind,
     track,
     name: kind === 'text' ? 'Text' : kind.charAt(0).toUpperCase() + kind.slice(1),
+    layer: track === 'audio' ? -1 : 0,
     startMs: 0,
     durationMs: kind === 'text' ? 3000 : 0,
     trimStartMs: 0,
@@ -28,8 +29,12 @@ export function createClip(kind: ClipKind, track: TrackKind, overrides: Partial<
     x: 50,
     y: 50,
     scale: 1,
+    scaleX: 1,
+    scaleY: 1,
     rotation: 0,
     opacity: 1,
+    flipH: false,
+    flipV: false,
     volume: 1,
     muted: false,
     fadeInMs: 0,
@@ -49,6 +54,27 @@ export function createClip(kind: ClipKind, track: TrackKind, overrides: Partial<
     bgOpacity: 0
   }
   return { ...base, ...overrides }
+}
+
+/** Upgrade a v2 or partial clip into a complete v3 Clip. */
+export function normalizeClip(raw: Partial<Clip> & Pick<Clip, 'id' | 'kind' | 'track'>): Clip {
+  const base = createClip(raw.kind, raw.track)
+  return {
+    ...base,
+    ...raw,
+    layer:
+      typeof raw.layer === 'number'
+        ? raw.layer
+        : raw.track === 'audio'
+          ? -1
+          : 0,
+    scaleX: typeof raw.scaleX === 'number' ? raw.scaleX : 1,
+    scaleY: typeof raw.scaleY === 'number' ? raw.scaleY : 1,
+    flipH: !!raw.flipH,
+    flipV: !!raw.flipV,
+    transitionIn: { ...base.transitionIn, ...(raw.transitionIn ?? {}) },
+    adjust: { ...defaultAdjust(), ...(raw.adjust ?? {}) }
+  }
 }
 
 export function trackClips(clips: Clip[], track: TrackKind): Clip[] {
@@ -91,7 +117,13 @@ export function splitAt(clips: Clip[], id: string, atMs: number): { clips: Clip[
 export function duplicateClip(clips: Clip[], id: string): { clips: Clip[]; id: string } | null {
   const c = clips.find((x) => x.id === id)
   if (!c) return null
-  const copy: Clip = { ...c, id: uid('clip'), startMs: c.startMs + c.durationMs }
+  const copy: Clip = {
+    ...c,
+    id: uid('clip'),
+    startMs: c.startMs + c.durationMs,
+    transitionIn: { ...c.transitionIn },
+    adjust: { ...c.adjust }
+  }
   return { clips: [...clips, copy], id: copy.id }
 }
 
@@ -160,8 +192,8 @@ export function fitRect(sw: number, sh: number, frameW: number, frameH: number):
 export function placedRect(clip: Clip, base: Rect, frameW: number, frameH: number): Rect {
   const cx = (clip.x / 100) * frameW
   const cy = (clip.y / 100) * frameH
-  const w = base.w * clip.scale
-  const h = base.h * clip.scale
+  const w = base.w * clip.scale * (clip.scaleX ?? 1)
+  const h = base.h * clip.scale * (clip.scaleY ?? 1)
   return { x: cx - w / 2, y: cy - h / 2, w, h }
 }
 
@@ -198,6 +230,12 @@ export function corners(r: Rect, deg: number): Array<{ x: number; y: number }> {
     rotatePoint(r.x + r.w, r.y + r.h, c.x, c.y, deg),
     rotatePoint(r.x, r.y + r.h, c.x, c.y, deg)
   ]
+}
+
+/** Bottom-centre rotation handle position in frame pixels. */
+export function rotateHandlePos(r: Rect, deg: number, offsetPx: number): { x: number; y: number } {
+  const c = rectCenter(r)
+  return rotatePoint(c.x, r.y + r.h + offsetPx, c.x, c.y, deg)
 }
 
 /** Hit test a point against a rotated placed rect. */
