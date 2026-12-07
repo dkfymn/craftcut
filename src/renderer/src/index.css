@@ -1,0 +1,287 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-shell: #0b0d10;
+  --color-panel: #13161c;
+  --color-elev: #1b1f27;
+  --color-hover: #242a35;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-strong: rgba(255, 255, 255, 0.14);
+  --color-mist-100: #e6eaf2;
+  --color-mist-300: #a8b0c0;
+  --color-mist-500: #6b7484;
+  --color-accent: #06b6d4;
+  --color-accent-2: #22d3ee;
+  --color-violet: #8b5cf6;
+  --color-teal: #14b8a6;
+  --color-blue: #3b82f6;
+  --color-warn: #f0b429;
+  --color-danger: #ef5f5f;
+  --color-ok: #3ecf8e;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-shell);
+  color: var(--color-mist-100);
+  font-family: Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+/* scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a303c;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4250;
+  background-clip: content-box;
+}
+
+/* panels + buttons */
+.cc-panel {
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+
+.cc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-elev);
+  border: 1px solid var(--color-line);
+  color: var(--color-mist-100);
+  border-radius: 7px;
+  padding: 5px 10px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 90ms ease,
+    border-color 90ms ease,
+    color 90ms ease;
+}
+.cc-btn:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: var(--color-line-strong);
+}
+.cc-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cc-btn-primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #04222b;
+  font-weight: 600;
+}
+.cc-btn-primary:hover:not(:disabled) {
+  background: var(--color-accent-2);
+  border-color: var(--color-accent-2);
+}
+
+.cc-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--color-mist-300);
+  border: 1px solid transparent;
+  cursor: pointer;
+  background: transparent;
+}
+.cc-icon-btn:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-mist-100);
+}
+.cc-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cc-icon-btn.active {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-accent-2);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.cc-field {
+  background: var(--color-shell);
+  border: 1px solid var(--color-line);
+  color: var(--color-mist-100);
+  border-radius: 7px;
+  padding: 5px 8px;
+  width: 100%;
+  outline: none;
+  transition: border-color 90ms ease;
+}
+.cc-field:focus {
+  border-color: var(--color-accent);
+}
+
+.cc-label {
+  color: var(--color-mist-500);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cc-tab {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  color: var(--color-mist-500);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cc-tab:hover {
+  color: var(--color-mist-100);
+}
+.cc-tab.active {
+  background: var(--color-elev);
+  color: var(--color-mist-100);
+}
+
+.cc-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--color-line);
+  color: var(--color-mist-300);
+  cursor: pointer;
+  background: transparent;
+}
+.cc-pill:hover {
+  border-color: var(--color-line-strong);
+  color: var(--color-mist-100);
+}
+.cc-pill.active {
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+  color: var(--color-accent-2);
+}
+
+/* sliders */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+  width: 100%;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #2a303c;
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  border: 2px solid #0b0d10;
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+input[type='range']:hover::-webkit-slider-thumb {
+  background: var(--color-accent-2);
+}
+
+input[type='color'] {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  padding: 0;
+  background: var(--color-shell);
+  cursor: pointer;
+}
+input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+input[type='color']::-webkit-color-swatch {
+  border: none;
+  border-radius: 4px;
+}
+
+.cc-scroll {
+  scrollbar-gutter: stable;
+}
+
+.cc-split-h {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+}
+.cc-split-h:hover,
+.cc-split-h.dragging {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+.cc-split-v {
+  flex: 0 0 5px;
+  cursor: row-resize;
+  background: transparent;
+}
+.cc-split-v:hover,
+.cc-split-v.dragging {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+.tooltip {
+  position: relative;
+}
+.tooltip::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #05070b;
+  border: 1px solid var(--color-line-strong);
+  color: var(--color-mist-100);
+  font-size: 10.5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease;
+  z-index: 60;
+}
+.tooltip:hover::after {
+  opacity: 1;
+}

@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build outputs (build/ holds packaging resources and is committed)
+out/
+release/
+dist/
+
+# Electron env
+.env
+.env.*
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Logs / temp
+*.log
+tools/.tmp/
+shots/
