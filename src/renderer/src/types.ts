@@ -16,7 +16,17 @@ export type TrackKind = 'video' | 'text' | 'audio'
 export type ClipKind = 'video' | 'photo' | 'text' | 'audio'
 export type RatioId = '16:9' | '9:16' | '1:1' | '4:5'
 export type Fps = 24 | 30 | 60
-export type TransitionKind = 'none' | 'crossfade' | 'fadeBlack' | 'fadeWhite'
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'fadeBlack'
+  | 'fadeWhite'
+  | 'slideLeft'
+  | 'slideRight'
+  | 'zoomIn'
+  | 'zoomOut'
+/** @deprecated kept so older imports keep compiling; prefer `TransitionType`. */
+export type TransitionKind = TransitionType
 export type FilterPreset = 'none' | 'cinematic' | 'warm' | 'cool' | 'noir' | 'vivid' | 'vintage'
 export type TextAlign = 'left' | 'center' | 'right'
 export type LaneKind = 'visual' | 'audio'
@@ -55,7 +65,7 @@ export interface Adjust {
 }
 
 export interface Transition {
-  kind: TransitionKind
+  type: TransitionType
   durationMs: number
 }
 
@@ -106,7 +116,10 @@ export interface Clip {
   fadeOutMs: number
 
   // --- video/photo look ----------------------------------------------------
+  /** Intro transition (rises into the clip). */
   transitionIn: Transition
+  /** Outro transition (falls out of the clip). */
+  transitionOut: Transition
   adjust: Adjust
 
   // --- text ----------------------------------------------------------------

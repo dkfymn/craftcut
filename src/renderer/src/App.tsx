@@ -37,6 +37,9 @@ export default function App(): React.ReactNode {
   const setProject = useStudio((s) => s.setProject)
   const setZoom = useStudio((s) => s.setZoom)
   const markSaved = useStudio((s) => s.markSaved)
+  const copyClip = useStudio((s) => s.copyClip)
+  const cutClip = useStudio((s) => s.cutClip)
+  const pasteClip = useStudio((s) => s.pasteClip)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -182,6 +185,16 @@ export default function App(): React.ReactNode {
       } else if (meta && e.key.toLowerCase() === 'b') {
         e.preventDefault()
         if (s.selection) splitClip(s.selection, s.playheadMs)
+      } else if (meta && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        if (s.selection && copyClip(s.selection)) setStatus('Copied clip')
+      } else if (meta && e.key.toLowerCase() === 'x') {
+        e.preventDefault()
+        if (s.selection && cutClip(s.selection)) setStatus('Cut clip')
+      } else if (meta && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        if (pasteClip(s.playheadMs)) setStatus('Pasted clip')
+        else setStatus('Clipboard is empty')
       } else if (meta && e.key.toLowerCase() === 'd') {
         e.preventDefault()
         if (s.selection) duplicate(s.selection)
@@ -220,7 +233,7 @@ export default function App(): React.ReactNode {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, newProject, setPlayhead, splitClip, duplicate, removeClip, addTextPreset, setZoom])
+  }, [undo, redo, newProject, setPlayhead, splitClip, duplicate, removeClip, addTextPreset, setZoom, copyClip, cutClip, pasteClip])
 
   const r = ratioOf(project.ratio)
 
@@ -289,7 +302,7 @@ export default function App(): React.ReactNode {
         />
 
         <div className="min-h-0 flex-1" style={{ minHeight: MIN_TIMELINE }}>
-          <Timeline onStatus={setStatus} onImport={() => void openImport()} />
+          <Timeline onStatus={setStatus} onImport={() => void openImport()} playing={playing} onSetPlaying={setPlaying} />
         </div>
       </div>
 

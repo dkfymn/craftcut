@@ -18,7 +18,8 @@ import {
 } from 'lucide-react'
 import { useStudio, durationMs, type Clip } from '../store'
 import { RATIOS, type RatioId, type Fps } from '../types'
-import { FONT_FAMILIES, TEXT_ALIGNS } from '../lib/presets'
+import { FONT_FAMILIES, TEXT_ALIGNS, TRANSITIONS } from '../lib/presets'
+import { clampTransitionMs, TRANSITION_MAX_MS, TRANSITION_MIN_MS } from '../lib/transitions'
 import { durationLabel, timecode } from '../lib/format'
 import { Field, NumField, Section, Seg, Slider } from './ui'
 import { cn } from '../lib/utils'
@@ -156,6 +157,7 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
 
   const [vtab, setVtab] = useState<VTabs>('basic')
   const [ttab, setTtab] = useState<TTabs>('text')
+  const [sub, setSub] = useState<'basic' | 'transitions'>('basic')
   useEffect(() => {
     if (clip.track === 'text') setTtab('text')
     else setVtab('basic')
@@ -194,7 +196,19 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
       {clip.track === 'text' && ttab === 'text' && <TextTab clip={clip} patch={patch} />}
       {clip.track === 'text' && ttab === 'style' && <StyleTab clip={clip} patch={patch} />}
 
-      {clip.track === 'video' && vtab === 'basic' && <BasicTab clip={clip} patch={patch} />}
+      {clip.track === 'video' && vtab === 'basic' ? (
+        <>
+          <Seg
+            value={sub}
+            options={[
+              { id: 'basic', label: 'Basic' },
+              { id: 'transitions', label: 'Transitions' }
+            ]}
+            onChange={setSub}
+          />
+          {sub === 'basic' ? <BasicTab clip={clip} patch={patch} /> : <TransitionPanel clip={clip} onStatus={onStatus} />}
+        </>
+      ) : null}
       {clip.track === 'video' && vtab === 'speed' && <SpeedTab clip={clip} patch={patch} />}
       {clip.track === 'video' && vtab === 'audio' && <AudioTab clip={clip} patch={patch} />}
       {clip.track === 'video' && vtab === 'adjust' && (
@@ -338,6 +352,72 @@ function AlignRow({ value, patch }: { value: Clip; patch: (p: Partial<Clip>) => 
           {s.icon}
         </button>
       ))}
+    </div>
+  )
+}
+
+/** In / Out transition editor for a video or photo clip. */
+function TransitionPanel({ clip, onStatus }: { clip: Clip; onStatus: (s: string) => void }): React.ReactNode {
+  const apply = useStudio((s) => s.applyTransition)
+  const setDuration = useStudio((s) => s.setTransitionDuration)
+  const setHover = useStudio((s) => s.setHoverPreview)
+  const [dir, setDir] = useState<'in' | 'out'>('in')
+  const active = dir === 'out' ? clip.transitionOut : clip.transitionIn
+  const clamped = clampTransitionMs(active.durationMs, clip.durationMs)
+
+  return (
+    <div className="space-y-3">
+      <Seg
+        value={dir}
+        options={[
+          { id: 'in', label: 'In' },
+          { id: 'out', label: 'Out' }
+        ]}
+        onChange={setDir}
+      />
+      <Section title={`${dir === 'in' ? 'In' : 'Out'} duration`}>
+        <Slider
+          label="Length"
+          value={clamped}
+          min={TRANSITION_MIN_MS}
+          max={TRANSITION_MAX_MS}
+          step={100}
+          format={(v) => `${(v / 1000).toFixed(1)}s`}
+          onChange={(v) => setDuration(clip.id, dir, v)}
+        />
+        <NumField
+          label="Seconds"
+          value={clamped / 1000}
+          min={0.1}
+          max={3}
+          step={0.1}
+          suffix="s"
+          precision={1}
+          onChange={(v) => setDuration(clip.id, dir, v * 1000)}
+        />
+      </Section>
+      <Section title="Type">
+        <div className="grid grid-cols-2 gap-1.5">
+          {TRANSITIONS.map((t) => (
+            <button
+              key={t.id}
+              onMouseEnter={() => setHover({ kind: 'transition', clipId: clip.id, transition: t.id, dir })}
+              onMouseLeave={() => setHover(null)}
+              onClick={() => {
+                apply(clip.id, t.id, dir)
+                onStatus(`${dir === 'in' ? 'In' : 'Out'} transition: ${t.label}`)
+              }}
+              className={cn(
+                'rounded-md border px-2 py-1.5 text-[11px] text-left transition-colors',
+                active.type === t.id ? 'border-accent bg-accent/10 text-accent-2' : 'border-line bg-elev text-mist-100 hover:border-accent/50'
+              )}
+              title={t.hint}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </Section>
     </div>
   )
 }

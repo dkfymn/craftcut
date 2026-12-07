@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ClipboardPaste,
   Copy,
   Eye,
   EyeOff,
@@ -12,6 +13,7 @@ import {
   Redo2,
   RotateCw,
   Scissors,
+  ScissorsLineDashed,
   Trash2,
   Type,
   Undo2,
@@ -34,6 +36,7 @@ import {
 import { clipEndMs, laneKey, type LaneKind } from '../types'
 import { timecode } from '../lib/format'
 import { fitRect, snapCandidates, snapMs, trimLeft, trimRight } from '../lib/edit'
+import { filmstripFrames } from '../lib/filmstrip'
 import { assignLayer, deriveLanes, maxVisualLayer, minAudioLayer, type LaneDescriptor } from '../lib/layers'
 import { importFiles, insertMediaAt } from '../lib/import'
 import { textPreset } from '../lib/presets'
@@ -43,12 +46,15 @@ import { cn } from '../lib/utils'
 interface Props {
   onStatus: (s: string) => void
   onImport: () => void
+  playing: boolean
+  onSetPlaying: (playing: boolean) => void
 }
 
 const RULER_H = 28
-const GUTTER_W = 52
+const GUTTER_W = 48
 const SNAP_PX = 8
 const PHANTOM_H = 30
+const EDGE_PX = 50
 
 type DragMode = 'seek' | 'move' | 'trimL' | 'trimR'
 
@@ -57,6 +63,7 @@ interface DragState {
   id?: string
   grabMs?: number
   orig?: Clip
+  wasPlaying?: boolean
 }
 
 interface Ghost {
@@ -67,7 +74,13 @@ interface Ghost {
   kind: LaneKind
 }
 
-export default function Timeline({ onStatus, onImport }: Props): React.ReactNode {
+interface MenuState {
+  x: number
+  y: number
+  clipId: string
+}
+
+export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: Props): React.ReactNode {
   const clips = useStudio((s) => s.clips)
   const media = useStudio((s) => s.media)
   const playheadMs = useStudio((s) => s.playheadMs)
@@ -94,6 +107,10 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
   const future = useStudio((s) => s.future)
   const dragAsset = useStudio((s) => s.dragAsset)
   const setDragAsset = useStudio((s) => s.setDragAsset)
+  const copyClip = useStudio((s) => s.copyClip)
+  const cutClip = useStudio((s) => s.cutClip)
+  const pasteClip = useStudio((s) => s.pasteClip)
+  const clipboard = useStudio((s) => s.clipboard)
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
@@ -103,6 +120,7 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
   const [ghost, setGhost] = useState<Ghost | null>(null)
   const [osDrag, setOsDrag] = useState(false)
   const [promoteHint, setPromoteHint] = useState<'visual' | 'audio' | null>(null)
+  const [menu, setMenu] = useState<MenuState | null>(null)
 
   const ppsRef = useRef(pps)
   ppsRef.current = pps
@@ -110,10 +128,14 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
   snapRef.current = snap
   const rippleRef = useRef(autoRipple)
   rippleRef.current = autoRipple
+  const playingRef = useRef(playing)
+  playingRef.current = playing
   const drag = useRef<DragState | null>(null)
   const ghostRef = useRef<Ghost | null>(null)
   ghostRef.current = ghost
   const rowsRef = useRef<Array<LaneDescriptor & { height: number; phantom?: boolean }>>([])
+  const pointerRef = useRef({ x: 0, y: 0 })
+  const autoScrollRef = useRef<{ dir: -1 | 0 | 1; raf: number }>({ dir: 0, raf: 0 })
 
   useEffect(() => {
     const el = scrollRef.current
@@ -125,6 +147,22 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
     ro.observe(el)
     setViewportW(el.clientWidth)
     return () => ro.disconnect()
+  }, [])
+
+  // Shift + wheel (and touchpad two-finger horizontal swipe, which arrives as
+  // `deltaX`) scroll the timeline sideways. Registered non-passive so
+  // preventDefault works.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent): void => {
+      if (e.shiftKey && e.deltaX === 0) {
+        e.preventDefault()
+        el.scrollLeft += e.deltaY
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
   const totalSec = Math.max(durationMs(clips) / 1000, 4)
@@ -205,61 +243,111 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
     )
   }
 
-  useEffect(() => {
-    const move = (e: MouseEvent): void => {
-      const d = drag.current
-      if (!d) return
-      const t = timeAt(e.clientX)
-      if (d.mode === 'seek') {
-        const s = applySnap(t, null)
-        setPlayhead(s.value)
-        setGuideMs(s.guide)
+  // -------------------------------------------------------------------------
+  // Drag handling (kept in refs so the global listeners are registered once).
+  // -------------------------------------------------------------------------
+  const applyDragMove = (clientX: number, clientY: number): void => {
+    const d = drag.current
+    if (!d) return
+    const t = timeAt(clientX)
+    if (d.mode === 'seek') {
+      const s = applySnap(t, null)
+      setPlayhead(s.value)
+      setGuideMs(s.guide)
+      return
+    }
+    if (!d.id || !d.orig) return
+    const lane = laneAt(clientY)
+    const wantKind: LaneKind = d.orig.track === 'audio' ? 'audio' : 'visual'
+    const compatible = lane && lane.kind === wantKind ? lane.layer : null
+
+    if (d.mode === 'move') {
+      const raw = Math.max(0, t - (d.grabMs ?? 0))
+      const s = applySnap(raw, d.id)
+      const state = useStudio.getState()
+      const target = { ...d.orig, startMs: Math.round(s.value) }
+      let preferred = compatible ?? d.orig.layer
+      let hint: 'visual' | 'audio' | null = null
+      const curRows = rowsRef.current
+      const firstRowEl = curRows.length ? rowRefs.current.get(curRows[0].key) : null
+      const lastRowEl = curRows.length ? rowRefs.current.get(curRows[curRows.length - 1].key) : null
+      if (wantKind === 'visual' && firstRowEl && clientY < firstRowEl.getBoundingClientRect().top + 8) {
+        preferred = maxVisualLayer(state.clips.filter((c) => c.id !== d.id)) + 1
+        hint = 'visual'
+      } else if (wantKind === 'audio' && lastRowEl && clientY > lastRowEl.getBoundingClientRect().bottom - 8) {
+        preferred = minAudioLayer(state.clips.filter((c) => c.id !== d.id)) - 1
+        hint = 'audio'
+      }
+      setPromoteHint(hint)
+      const layer = assignLayer(state.clips, target, preferred)
+      updateClip(d.id, { startMs: Math.round(s.value), layer }, false)
+      setGuideMs(s.guide)
+    } else if (d.mode === 'trimL') {
+      const s = applySnap(t, d.id)
+      const next = trimLeft(d.orig, s.value)
+      updateClip(d.id, { startMs: next.startMs, durationMs: next.durationMs, trimStartMs: next.trimStartMs }, false)
+      setGuideMs(s.guide)
+    } else if (d.mode === 'trimR') {
+      const s = applySnap(t, d.id)
+      const next = trimRight(d.orig, s.value)
+      updateClip(d.id, { durationMs: next.durationMs, trimEndMs: next.trimEndMs }, false)
+      setGuideMs(s.guide)
+    }
+  }
+
+  const stopAutoScroll = (): void => {
+    const a = autoScrollRef.current
+    if (a.raf) cancelAnimationFrame(a.raf)
+    a.raf = 0
+    a.dir = 0
+  }
+
+  const updateAutoScroll = (clientX: number): void => {
+    const el = scrollRef.current
+    if (!el || !drag.current) return
+    const r = el.getBoundingClientRect()
+    const fromLeft = clientX - r.left
+    const fromRight = r.right - clientX
+    let dir: -1 | 0 | 1 = 0
+    if (fromLeft < EDGE_PX) dir = -1
+    else if (fromRight < EDGE_PX) dir = 1
+
+    const a = autoScrollRef.current
+    a.dir = dir
+    if (dir === 0) {
+      stopAutoScroll()
+      return
+    }
+    if (a.raf) return
+    const speed = dir < 0 ? Math.max(6, (EDGE_PX - fromLeft) * 0.35) : Math.max(6, (EDGE_PX - fromRight) * 0.35)
+    const step = (): void => {
+      const el2 = scrollRef.current
+      if (!el2 || autoScrollRef.current.dir === 0) {
+        autoScrollRef.current.raf = 0
         return
       }
-      if (!d.id || !d.orig) return
-      const lane = laneAt(e.clientY)
-      const wantKind: LaneKind = d.orig.track === 'audio' ? 'audio' : 'visual'
-      const compatible = lane && lane.kind === wantKind ? lane.layer : null
+      el2.scrollLeft += autoScrollRef.current.dir * speed
+      applyDragMove(pointerRef.current.x, pointerRef.current.y)
+      autoScrollRef.current.raf = requestAnimationFrame(step)
+    }
+    a.raf = requestAnimationFrame(step)
+  }
 
-      if (d.mode === 'move') {
-        const raw = Math.max(0, t - (d.grabMs ?? 0))
-        const s = applySnap(raw, d.id)
-        const state = useStudio.getState()
-        const target = { ...d.orig, startMs: Math.round(s.value) }
-        let preferred = compatible ?? d.orig.layer
-        let hint: 'visual' | 'audio' | null = null
-        const curRows = rowsRef.current
-        const firstRowEl = curRows.length ? rowRefs.current.get(curRows[0].key) : null
-        const lastRowEl = curRows.length ? rowRefs.current.get(curRows[curRows.length - 1].key) : null
-        if (wantKind === 'visual' && firstRowEl && e.clientY < firstRowEl.getBoundingClientRect().top + 8) {
-          preferred = maxVisualLayer(state.clips.filter((c) => c.id !== d.id)) + 1
-          hint = 'visual'
-        } else if (wantKind === 'audio' && lastRowEl && e.clientY > lastRowEl.getBoundingClientRect().bottom - 8) {
-          preferred = minAudioLayer(state.clips.filter((c) => c.id !== d.id)) - 1
-          hint = 'audio'
-        }
-        setPromoteHint(hint)
-        const layer = assignLayer(state.clips, target, preferred)
-        updateClip(d.id, { startMs: Math.round(s.value), layer }, false)
-        setGuideMs(s.guide)
-      } else if (d.mode === 'trimL') {
-        const s = applySnap(t, d.id)
-        const next = trimLeft(d.orig, s.value)
-        updateClip(d.id, { startMs: next.startMs, durationMs: next.durationMs, trimStartMs: next.trimStartMs }, false)
-        setGuideMs(s.guide)
-      } else if (d.mode === 'trimR') {
-        const s = applySnap(t, d.id)
-        const next = trimRight(d.orig, s.value)
-        updateClip(d.id, { durationMs: next.durationMs, trimEndMs: next.trimEndMs }, false)
-        setGuideMs(s.guide)
-      }
+  useEffect(() => {
+    const move = (e: MouseEvent): void => {
+      if (!drag.current) return
+      pointerRef.current = { x: e.clientX, y: e.clientY }
+      applyDragMove(e.clientX, e.clientY)
+      updateAutoScroll(e.clientX)
     }
     const up = (): void => {
       const d = drag.current
       drag.current = null
+      stopAutoScroll()
       setGuideMs(null)
       setGhost(null)
       setPromoteHint(null)
+      if (d?.wasPlaying) onSetPlaying(true)
       if (d && d.mode !== 'seek' && rippleRef.current) rippleAfterMove()
     }
     window.addEventListener('mousemove', move)
@@ -268,7 +356,19 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (): void => setMenu(null)
+    window.addEventListener('mousedown', close)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('blur', close)
+    }
+  }, [menu])
 
   function rippleAfterMove(): void {
     const s = useStudio.getState()
@@ -302,9 +402,14 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
         return
       }
     }
+    const wasPlaying = d.mode === 'seek' ? playingRef.current : undefined
+    // Scrub while playing: pause the RAF advance loop for the duration of the
+    // drag; `up` resumes it from the new playhead.
+    if (d.mode === 'seek' && playingRef.current) onSetPlaying(false)
     drag.current = {
       ...d,
-      orig: clip ? { ...clip, transitionIn: { ...clip.transitionIn }, adjust: { ...clip.adjust } } : undefined
+      wasPlaying,
+      orig: clip ? { ...clip, transitionIn: { ...clip.transitionIn }, transitionOut: { ...clip.transitionOut }, adjust: { ...clip.adjust } } : undefined
     }
     if (d.mode !== 'seek') {
       pushHistory()
@@ -344,19 +449,35 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
             }
           }}
         />
-        <ToolButton
-          icon={<ArrowLeftToLine size={15} />}
-          label="Trim start to playhead"
-          disabled={!selection}
-          onClick={() => trimSelectedTo('left')}
-        />
-        <ToolButton
-          icon={<ArrowRightToLine size={15} />}
-          label="Trim end to playhead"
-          disabled={!selection}
-          onClick={() => trimSelectedTo('right')}
-        />
+        <ToolButton icon={<ArrowLeftToLine size={15} />} label="Trim start to playhead" disabled={!selection} onClick={() => trimSelectedTo('left')} />
+        <ToolButton icon={<ArrowRightToLine size={15} />} label="Trim end to playhead" disabled={!selection} onClick={() => trimSelectedTo('right')} />
         <ToolButton icon={<Trash2 size={15} />} label="Delete clip · Del" disabled={!selection} onClick={() => deleteSelected()} />
+        <div className="mx-1 h-5 w-px bg-line" />
+        <ToolButton
+          icon={<Copy size={15} />}
+          label="Copy clip · Ctrl+C"
+          disabled={!selection}
+          onClick={() => {
+            if (selection && copyClip(selection)) onStatus('Copied clip')
+          }}
+        />
+        <ToolButton
+          icon={<ScissorsLineDashed size={15} />}
+          label="Cut clip · Ctrl+X"
+          disabled={!selection}
+          onClick={() => {
+            if (selection && cutClip(selection)) onStatus('Cut clip')
+          }}
+        />
+        <ToolButton
+          icon={<ClipboardPaste size={15} />}
+          label="Paste at playhead · Ctrl+V"
+          disabled={!clipboard}
+          onClick={() => {
+            const pasted = pasteClip(playheadMs)
+            if (pasted) onStatus('Pasted clip')
+          }}
+        />
         <ToolButton
           icon={<Copy size={15} />}
           label="Duplicate clip · Ctrl+D"
@@ -438,7 +559,7 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
           data-dropzone="timeline"
           className={cn(
             'relative min-h-0 flex-1 overflow-auto transition-shadow',
-            (osDrag || dragAsset !== null) && 'shadow-[inset_0_0_0_2px_rgba(34,211,238,0.55)]'
+            (osDrag || dragAsset !== null) && 'shadow-[inset_0_0_0_2px_rgba(0,214,229,0.55)]'
           )}
           onDragOver={(e) => {
             if (!hasFiles(e) && !hasAsset(e) && !dragAsset) return
@@ -454,26 +575,27 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
               const layer = lane ? lane.layer : targetKind === 'audio' ? -1 : payload.kind === 'text' ? 1 : 0
               const dur =
                 payload.kind === 'media'
-                  ? Math.max(1000, Math.round(((mediaItem?.duration ?? 3) * 1000)))
+                  ? Math.max(1000, Math.round((mediaItem?.duration ?? 3) * 1000))
                   : 3000
               setGhost({
                 startMs: t,
                 durationMs: dur,
                 layer,
                 kind: targetKind,
-                label: payload.kind === 'media' ? (mediaItem?.name ?? 'Media') : payload.kind === 'text' ? 'Text' : payload.kind === 'transition' ? 'Transition' : 'Filter'
+                label:
+                  payload.kind === 'media'
+                    ? mediaItem?.name ?? 'Media'
+                    : payload.kind === 'text'
+                      ? 'Text'
+                      : payload.kind === 'transition'
+                        ? 'Transition'
+                        : 'Filter'
               })
             } else if (hasFiles(e)) {
               setOsDrag(true)
               const targetKind: LaneKind = lane ? lane.kind : 'visual'
               const layer = lane ? lane.layer : 0
-              setGhost({
-                startMs: t,
-                durationMs: 4000,
-                layer,
-                kind: targetKind,
-                label: 'Drop to import'
-              })
+              setGhost({ startMs: t, durationMs: 4000, layer, kind: targetKind, label: 'Drop to import' })
             }
           }}
           onDragEnter={(e) => {
@@ -498,10 +620,7 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
 
             if (hasFiles(e)) {
               const files = Array.from(e.dataTransfer.files)
-              void importFiles(files, onStatus, {
-                startMs: t,
-                layer: lane ? lane.layer : undefined
-              })
+              void importFiles(files, onStatus, { startMs: t, layer: lane ? lane.layer : undefined })
               return
             }
 
@@ -518,7 +637,7 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
             } else if (payload.kind === 'transition') {
               const hit = clipAt('visual', targetLayer, t) ?? clipAt('visual', 0, t)
               if (hit) {
-                useStudio.getState().applyTransition(hit.id, payload.transition)
+                useStudio.getState().applyTransition(hit.id, payload.transition, payload.dir ?? 'in')
                 onStatus('Transition applied')
               } else {
                 onStatus('Drop a transition onto a clip')
@@ -603,6 +722,12 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
                         e.stopPropagation()
                         beginDrag({ mode: side, id: c.id })
                       }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        select(c.id)
+                        setMenu({ x: e.clientX, y: e.clientY, clipId: c.id })
+                      }}
                     />
                   ))}
               </div>
@@ -617,9 +742,7 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
               </div>
             ) : null}
             {promoteHint === 'audio' ? (
-              <div
-                className="pointer-events-none absolute bottom-1 left-2 z-20 rounded border border-dashed border-accent-2 bg-accent/20 px-2 py-0.5 text-[10px] font-medium text-accent-2"
-              >
+              <div className="pointer-events-none absolute bottom-1 left-2 z-20 rounded border border-dashed border-accent-2 bg-accent/20 px-2 py-0.5 text-[10px] font-medium text-accent-2">
                 New audio layer
               </div>
             ) : null}
@@ -643,12 +766,50 @@ export default function Timeline({ onStatus, onImport }: Props): React.ReactNode
             ) : null}
 
             <div className="pointer-events-none absolute top-0 bottom-0 z-20" style={{ left: playheadX }}>
-              <div className="absolute -left-[3px] top-0 h-3 w-3 rotate-45 rounded-[2px] bg-accent-2 shadow" />
+              <div
+                className="pointer-events-auto absolute -left-[5px] top-0 h-4 w-4 cursor-ew-resize"
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return
+                  beginDrag({ mode: 'seek' })
+                  setPlayhead(timeAt(e.clientX))
+                }}
+              >
+                <div className="absolute left-[5px] top-0 h-3 w-3 rotate-45 rounded-[2px] bg-accent-2 shadow" />
+              </div>
               <div className="absolute left-0 top-0 h-full w-[2px] bg-accent-2" />
             </div>
           </div>
         </div>
       </div>
+
+      {menu ? (
+        <TimelineMenu
+          state={menu}
+          hasClipboard={!!clipboard}
+          onClose={() => setMenu(null)}
+          onAction={(action) => {
+            const id = menu.clipId
+            setMenu(null)
+            if (action === 'copy') {
+              copyClip(id)
+              onStatus('Copied clip')
+            } else if (action === 'cut') {
+              cutClip(id)
+              onStatus('Cut clip')
+            } else if (action === 'paste') {
+              if (pasteClip(playheadMs)) onStatus('Pasted clip')
+            } else if (action === 'duplicate') {
+              duplicate(id)
+              onStatus('Clip duplicated')
+            } else if (action === 'split') {
+              splitClip(id, playheadMs)
+              onStatus(`Split at ${timecode(playheadMs)}`)
+            } else if (action === 'delete') {
+              deleteSelected()
+            }
+          }}
+        />
+      ) : null}
     </div>
   )
 
@@ -743,6 +904,52 @@ function rowHeight(rows: Array<LaneDescriptor & { height: number }>, kind: LaneK
   return r?.height ?? 40
 }
 
+function TimelineMenu({
+  state,
+  hasClipboard,
+  onClose,
+  onAction
+}: {
+  state: MenuState
+  hasClipboard: boolean
+  onClose: () => void
+  onAction: (action: 'copy' | 'cut' | 'paste' | 'duplicate' | 'split' | 'delete') => void
+}): React.ReactNode {
+  const items: Array<{ id: 'copy' | 'cut' | 'paste' | 'duplicate' | 'split' | 'delete'; label: string; hint: string; disabled?: boolean }> = [
+    { id: 'copy', label: 'Copy', hint: 'Ctrl+C' },
+    { id: 'cut', label: 'Cut', hint: 'Ctrl+X' },
+    { id: 'paste', label: 'Paste at Playhead', hint: 'Ctrl+V', disabled: !hasClipboard },
+    { id: 'duplicate', label: 'Duplicate', hint: 'Ctrl+D' },
+    { id: 'split', label: 'Split at Playhead', hint: 'Ctrl+B' },
+    { id: 'delete', label: 'Delete', hint: 'Del' }
+  ]
+  return (
+    <div
+      className="cc-panel fixed z-50 min-w-[190px] rounded-lg py-1 shadow-2xl"
+      style={{ left: Math.min(state.x, window.innerWidth - 200), top: Math.min(state.y, window.innerHeight - 200) }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {items.map((it) => (
+        <button
+          key={it.id}
+          disabled={it.disabled}
+          onClick={() => onAction(it.id)}
+          className={cn(
+            'flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[11.5px]',
+            it.disabled ? 'cursor-default text-mist-500/60' : 'text-mist-100 hover:bg-hover'
+          )}
+        >
+          <span>{it.label}</span>
+          <span className="tnum text-[10px] text-mist-500">{it.hint}</span>
+        </button>
+      ))}
+      <button className="sr-only" onClick={onClose}>
+        close
+      </button>
+    </div>
+  )
+}
+
 function ToolButton({
   icon,
   label,
@@ -777,10 +984,7 @@ function LaneGutter({
   const audio = lane.kind === 'audio'
   return (
     <div
-      className={cn(
-        'flex flex-col items-center justify-center gap-0.5 border-b border-line',
-        lane.phantom && 'opacity-40'
-      )}
+      className={cn('flex flex-col items-center justify-center gap-0.5 border-b border-line', lane.phantom && 'opacity-40')}
       style={{ height }}
       title={audio ? `Audio layer ${lane.layer}` : lane.isMain ? 'Main track' : `Overlay layer ${lane.layer}`}
     >
@@ -788,28 +992,19 @@ function LaneGutter({
         <>
           {audio ? (
             <Tip label={flags.muted ? 'Unmute lane' : 'Mute lane'}>
-              <button
-                className={cn('cc-icon-btn h-[18px] w-[22px]', flags.muted && 'active')}
-                onClick={() => onToggle('muted')}
-              >
+              <button className={cn('cc-icon-btn h-[18px] w-[22px]', flags.muted && 'active')} onClick={() => onToggle('muted')}>
                 {flags.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
               </button>
             </Tip>
           ) : (
             <Tip label={flags.visible ? 'Hide lane' : 'Show lane'}>
-              <button
-                className={cn('cc-icon-btn h-[18px] w-[22px]', !flags.visible && 'active')}
-                onClick={() => onToggle('visible')}
-              >
+              <button className={cn('cc-icon-btn h-[18px] w-[22px]', !flags.visible && 'active')} onClick={() => onToggle('visible')}>
                 {flags.visible ? <Eye size={12} /> : <EyeOff size={12} />}
               </button>
             </Tip>
           )}
           <Tip label={flags.locked ? 'Unlock lane' : 'Lock lane'}>
-            <button
-              className={cn('cc-icon-btn h-[18px] w-[22px]', flags.locked && 'active')}
-              onClick={() => onToggle('locked')}
-            >
+            <button className={cn('cc-icon-btn h-[18px] w-[22px]', flags.locked && 'active')} onClick={() => onToggle('locked')}>
               {flags.locked ? <Lock size={12} /> : <LockOpen size={12} />}
             </button>
           </Tip>
@@ -826,7 +1021,8 @@ function ClipBlock({
   selected,
   dim,
   onBodyDown,
-  onTrimDown
+  onTrimDown,
+  onContextMenu
 }: {
   clip: Clip
   pps: number
@@ -835,40 +1031,52 @@ function ClipBlock({
   dim: boolean
   onBodyDown: (e: React.MouseEvent) => void
   onTrimDown: (side: 'trimL' | 'trimR', e: React.MouseEvent) => void
+  onContextMenu: (e: React.MouseEvent) => void
 }): React.ReactNode {
   const left = (clip.startMs / 1000) * pps
   const w = Math.max(10, (clip.durationMs / 1000) * pps)
   const item = clip.mediaId ? media.find((m) => m.id === clip.mediaId) ?? null : null
   const tone =
     clip.track === 'audio'
-      ? 'border-blue/60 bg-blue/20'
+      ? 'border-[#3b82f6]/60 bg-[#3b82f6]/20'
       : clip.track === 'text'
         ? 'border-violet/70 bg-violet/25'
         : 'border-teal/60 bg-teal/20'
+  const inW = Math.min(w / 2, ((clip.transitionIn?.type ?? 'none') === 'none' ? 0 : (clip.transitionIn.durationMs / 1000) * pps))
+  const outW = Math.min(w / 2, ((clip.transitionOut?.type ?? 'none') === 'none' ? 0 : (clip.transitionOut.durationMs / 1000) * pps))
 
   return (
     <div
       className={cn(
         'group absolute top-1 bottom-1 overflow-hidden rounded-md border select-none',
         tone,
-        selected ? 'ring-2 ring-accent-2' : '',
+        selected ? 'ring-2 ring-white' : '',
         dim ? 'opacity-40' : ''
       )}
       style={{ left, width: w }}
       title={`${clip.name} · layer ${clip.layer} · ${timecode(clip.startMs)} +${(clip.durationMs / 1000).toFixed(2)}s`}
       onMouseDown={onBodyDown}
+      onContextMenu={onContextMenu}
     >
-      {clip.track === 'video' || clip.kind === 'photo' ? <Filmstrip item={item} /> : null}
-      {clip.track === 'audio' ? <Waveform item={item} color="#93c5fd" /> : null}
+      {clip.track === 'video' ? <Filmstrip item={item} clip={clip} pps={pps} /> : null}
+      {clip.track === 'audio' ? <Waveform item={item} color="#22d3ee" variant="full" /> : null}
+      {clip.track === 'video' && item?.hasAudio ? <Waveform item={item} color="#22d3ee" variant="strip" /> : null}
 
-      {clip.track === 'audio' && clip.fadeInMs > 0 ? (
-        <div className="pointer-events-none absolute left-0 top-0 h-full w-2 bg-gradient-to-r from-black/70 to-transparent" />
+      {/* transition edge shading + handles */}
+      {inW > 0 ? (
+        <div className="pointer-events-none absolute left-0 top-0 h-full" style={{ width: inW }}>
+          <div className="absolute inset-0 bg-gradient-to-r from-black/65 to-transparent" />
+          <div className="absolute left-0 top-0 h-full w-[3px] bg-accent-2/80" />
+        </div>
       ) : null}
-      {clip.track === 'audio' && clip.fadeOutMs > 0 ? (
-        <div className="pointer-events-none absolute right-0 top-0 h-full w-2 bg-gradient-to-l from-black/70 to-transparent" />
+      {outW > 0 ? (
+        <div className="pointer-events-none absolute right-0 top-0 h-full" style={{ width: outW }}>
+          <div className="absolute inset-0 bg-gradient-to-l from-black/65 to-transparent" />
+          <div className="absolute right-0 top-0 h-full w-[3px] bg-accent-2/80" />
+        </div>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 px-1.5 pb-0.5">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 px-1.5 pb-0.5 pt-3">
         <span className="truncate text-[10px] font-medium text-mist-100 drop-shadow">
           {clip.track === 'text' ? clip.text.split('\n')[0] || 'Text' : clip.name}
         </span>
@@ -877,39 +1085,34 @@ function ClipBlock({
         </span>
       </div>
 
-      {clip.muted && clip.track !== 'text' ? (
-        <VolumeX size={11} className="absolute right-1 top-1 text-danger" />
-      ) : null}
+      {clip.muted && clip.track !== 'text' ? <VolumeX size={11} className="absolute right-1 top-1 text-danger" /> : null}
       {clip.flipH ? <span className="absolute left-1 top-1 text-[9px] text-mist-100/80">⇄</span> : null}
 
-      <div
-        className="absolute left-0 top-0 h-full w-1.5 cursor-col-resize bg-white/0 hover:bg-accent-2/70"
-        onMouseDown={(e) => onTrimDown('trimL', e)}
-      />
-      <div
-        className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize bg-white/0 hover:bg-accent-2/70"
-        onMouseDown={(e) => onTrimDown('trimR', e)}
-      />
+      <div className="absolute left-0 top-0 h-full w-1.5 cursor-col-resize bg-white/0 hover:bg-accent-2/70" onMouseDown={(e) => onTrimDown('trimL', e)} />
+      <div className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize bg-white/0 hover:bg-accent-2/70" onMouseDown={(e) => onTrimDown('trimR', e)} />
     </div>
   )
 }
 
-function Filmstrip({ item }: { item: MediaItem | null }): React.ReactNode {
-  const strip = item?.strip?.length ? item.strip : item?.thumb ? [item.thumb] : []
-  if (strip.length === 0) return null
+/** Repeating filmstrip of the clip's trimmed source, filling the whole width. */
+function Filmstrip({ item, clip, pps }: { item: MediaItem | null; clip: Clip; pps: number }): React.ReactNode {
+  const frames = filmstripFrames(item?.strip, item?.duration ?? 0, clip.trimStartMs, clip.trimEndMs || clip.trimStartMs + clip.durationMs * clip.speed)
+  const base = frames.length ? frames : item?.thumb ? [item.thumb] : []
+  if (base.length === 0) return null
+  const w = Math.max(10, (clip.durationMs / 1000) * pps)
+  const tiles = Math.max(base.length, Math.ceil(w / 70))
+  const list = Array.from({ length: tiles }, (_, i) => base[i % base.length])
   return (
-    <div
-      className="pointer-events-none absolute inset-0 opacity-70"
-      style={{
-        backgroundImage: strip.map((s) => `url("${s}")`).join(','),
-        backgroundSize: `${100 / strip.length}% 100%`,
-        backgroundRepeat: 'repeat-x'
-      }}
-    />
+    <div className="pointer-events-none absolute inset-0 flex opacity-75">
+      {list.map((src, i) => (
+        // eslint-disable-next-line jsx-a11y/alt-text
+        <img key={i} src={src} alt="" className="h-full flex-1 object-cover" draggable={false} />
+      ))}
+    </div>
   )
 }
 
-function Waveform({ item, color }: { item: MediaItem | null; color: string }): React.ReactNode {
+function Waveform({ item, color, variant }: { item: MediaItem | null; color: string; variant: 'full' | 'strip' }): React.ReactNode {
   const ref = useRef<HTMLCanvasElement | null>(null)
   const peaks = item?.peaks
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -931,7 +1134,7 @@ function Waveform({ item, color }: { item: MediaItem | null; color: string }): R
       const n = Math.max(1, Math.floor(rect.width / 2))
       const mid = rect.height / 2
       for (let i = 0; i < n; i++) {
-        const v = data ? data[Math.floor((i / n) * data.length)] : 0.1
+        const v = data ? data[Math.floor((i / n) * data.length)] : 0.12
         const h = Math.max(1, v * rect.height * 0.86)
         ctx.fillRect(i * 2, mid - h / 2, 1.4, h)
       }
@@ -942,7 +1145,10 @@ function Waveform({ item, color }: { item: MediaItem | null; color: string }): R
     return () => ro.disconnect()
   }, [peaks, color])
   return (
-    <div ref={wrapRef} className="pointer-events-none absolute inset-0">
+    <div
+      ref={wrapRef}
+      className={cn('pointer-events-none absolute inset-x-0', variant === 'full' ? 'inset-y-0' : 'bottom-0 h-[38%] opacity-80')}
+    >
       <canvas ref={ref} className="h-full w-full" />
     </div>
   )

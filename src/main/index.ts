@@ -1,13 +1,13 @@
-import { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, screen } from 'electron'
 import { execFile, spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { Readable } from 'stream'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { pathToFileURL } from 'url'
 import ffmpegStaticPath from 'ffmpeg-static'
 import ffprobeStaticPath from 'ffprobe-static'
 import { buildFfmpegArgs, type ExportPlan } from './ffmpeg-args'
+import { initialWindowBounds } from './window-bounds'
 
 // ---------------------------------------------------------------------------
 // argv
@@ -204,68 +204,29 @@ function mimeFor(file: string): string {
 // ---------------------------------------------------------------------------
 let win: BrowserWindow | null = null
 
-interface SavedWindowState {
-  x?: number
-  y?: number
-  width: number
-  height: number
-  maximized: boolean
-}
-
-function windowStateFile(): string {
-  return path.join(app.getPath('userData'), 'window-state.json')
-}
-
-function readWindowState(): SavedWindowState | null {
-  try {
-    const raw = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8')) as Partial<SavedWindowState>
-    if (!raw || typeof raw.width !== 'number' || typeof raw.height !== 'number') return null
-    return {
-      x: typeof raw.x === 'number' ? raw.x : undefined,
-      y: typeof raw.y === 'number' ? raw.y : undefined,
-      width: Math.max(1100, Math.round(raw.width)),
-      height: Math.max(700, Math.round(raw.height)),
-      maximized: !!raw.maximized
-    }
-  } catch {
-    return null
-  }
-}
-
-function writeWindowState(w: BrowserWindow): void {
-  try {
-    // getNormalBounds() ignores the maximised/fullscreen state, so we always
-    // remember the size a user would call "restored".
-    const b = w.getNormalBounds()
-    const state: SavedWindowState = {
-      x: b.x,
-      y: b.y,
-      width: b.width,
-      height: b.height,
-      maximized: w.isMaximized()
-    }
-    fs.mkdirSync(path.dirname(windowStateFile()), { recursive: true })
-    fs.writeFileSync(windowStateFile(), JSON.stringify(state, null, 2), 'utf8')
-  } catch {
-    /* window state is a nicety */
-  }
-}
-
 function createWindow(): BrowserWindow {
   const shot = !!SHOT_FILE
-  const saved = shot ? null : readWindowState()
+  // Linux Mint (Cinnamon/Muffin) fix: seed the *normal* bounds with the whole
+  // work area. A 3-finger overview / workspace swipe can ask the WM to restore
+  // the window; if the normal bounds were a default (roughly half a big screen)
+  // it snaps to half size. Full work-area normal bounds + one maximize() in
+  // `ready-to-show` means a restore lands on the full work area instead.
+  const area = screen.getPrimaryDisplay().workArea
+  const bounds = initialWindowBounds(area)
   const w = new BrowserWindow({
-    width: saved?.width ?? 1600,
-    height: saved?.height ?? 980,
-    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : {}),
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     minWidth: 1100,
     minHeight: 700,
+    frame: true,
     resizable: true,
     maximizable: true,
     fullscreenable: false,
     kiosk: false,
     alwaysOnTop: false,
-    backgroundColor: '#0B0D10',
+    backgroundColor: '#111214',
     show: false,
     title: 'CraftCut',
     autoHideMenuBar: true,
@@ -282,13 +243,14 @@ function createWindow(): BrowserWindow {
   w.webContents.setBackgroundThrottling(false)
   Menu.setApplicationMenu(null)
 
-  // Restore the maximised state exactly once, after the frame is ready.
+  // Maximise once, after the frame is ready. No blur/focus/resize/unmaximize
+  // handlers ever call setBounds/setSize/unmaximize/minimize.
   w.once('ready-to-show', () => {
     if (shot) {
       w.showInactive()
       return
     }
-    if (saved?.maximized) w.maximize()
+    w.maximize()
     w.show()
     w.focus()
   })
@@ -309,27 +271,6 @@ function createWindow(): BrowserWindow {
     })
     setTimeout(() => app.quit(), 25000).unref()
   }
-
-  // Persist bounds on real user actions only: never touch the window from
-  // blur/focus/resize, which is what made Cinnamon `Ctrl+Alt+Down` (workspace
-  // switch) hide the window and leave it unrecoverable.
-  let saveTimer: NodeJS.Timeout | null = null
-  const scheduleSave = (): void => {
-    if (shot) return
-    if (saveTimer) clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => {
-      if (w.isDestroyed()) return
-      writeWindowState(w)
-    }, 400)
-  }
-  w.on('resize', scheduleSave)
-  w.on('move', scheduleSave)
-  w.on('maximize', scheduleSave)
-  w.on('unmaximize', scheduleSave)
-  w.on('close', () => {
-    if (saveTimer) clearTimeout(saveTimer)
-    if (!w.isDestroyed()) writeWindowState(w)
-  })
 
   if (IS_DEV) {
     w.loadURL(process.env.ELECTRON_RENDERER_URL as string)
@@ -482,22 +423,45 @@ ipcMain.handle('media:probe', async (_e, file: string): Promise<ProbeResult> => 
 
 const thumbDir = (): string => path.join(app.getPath('userData'), 'thumbs')
 
-ipcMain.handle('media:thumbnail', async (_e, file: string, at: number): Promise<string | null> => {
+/**
+ * Extract one frame to JPEG and return it as a base64 data URL.
+ *
+ * Returning a data URL (instead of a `file://` URL) is the fix for missing
+ * thumbnails: with `contextIsolation` + a dev server origin, Chromium refuses
+ * to load `file://` images into the page. `media://` and `data:` both render in
+ * every context.
+ */
+async function thumbnailDataUrl(file: string, at: number): Promise<string | null> {
   const out = path.join(thumbDir(), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`)
   for (const cmd of resolveToolChain('ffmpeg')) {
     try {
       fs.mkdirSync(thumbDir(), { recursive: true })
       await runCapture(
         cmd,
-        ['-y', '-v', 'error', '-ss', String(Math.max(0, at)), '-i', file, '-frames:v', '1', '-vf', 'scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2:color=#12151c', '-q:v', '4', out],
+        ['-y', '-v', 'error', '-ss', String(Math.max(0, at)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:color=#18191c', '-q:v', '3', out],
         20000
       )
-      if (fs.existsSync(out)) return pathToFileURL(out).toString()
+      if (fs.existsSync(out)) {
+        const buf = await fs.promises.readFile(out)
+        fs.promises.unlink(out).catch(() => undefined)
+        return `data:image/jpeg;base64,${buf.toString('base64')}`
+      }
     } catch {
       /* try the next candidate */
     }
   }
   return null
+}
+
+ipcMain.handle('media:thumbnail', (_e, file: string, at: number) => thumbnailDataUrl(file, at))
+
+ipcMain.handle('media:filmstrip', async (_e, file: string, duration: number, count = 6): Promise<string[]> => {
+  const n = Math.max(2, Math.min(12, Math.round(count)))
+  const dur = Math.max(0.1, duration)
+  const frames = await Promise.all(
+    Array.from({ length: n }, (_, i) => thumbnailDataUrl(file, (dur * i) / n))
+  )
+  return frames.filter((f): f is string => !!f)
 })
 
 ipcMain.handle('media:waveform', async (_e, file: string, buckets: number): Promise<number[]> => {

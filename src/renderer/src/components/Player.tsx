@@ -208,7 +208,7 @@ export default function Player({
     if (playing) return
     const act = activeAt(clips, playheadMs)
     for (const c of act) {
-      if (c.track !== 'video') continue
+      if (c.track === 'text') continue
       const v = videos.current.get(c.mediaId ?? '')
       if (!v) continue
       const want = (c.trimStartMs + (playheadMs - c.startMs) * c.speed) / 1000

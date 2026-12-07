@@ -1,5 +1,6 @@
 import type { Clip, ClipKind, TrackKind } from '../types'
 import { clipEndMs, defaultAdjust } from '../types'
+import { normalizeTransition } from './transitions'
 
 // ---------------------------------------------------------------------------
 // Pure timeline logic. No DOM, no store, no React — so it can be unit tested
@@ -39,7 +40,8 @@ export function createClip(kind: ClipKind, track: TrackKind, overrides: Partial<
     muted: false,
     fadeInMs: 0,
     fadeOutMs: 0,
-    transitionIn: { kind: 'none', durationMs: 500 },
+    transitionIn: { type: 'none', durationMs: 500 },
+    transitionOut: { type: 'none', durationMs: 500 },
     adjust: defaultAdjust(),
     text: kind === 'text' ? 'Your text here' : '',
     fontFamily: 'Inter, system-ui, sans-serif',
@@ -72,7 +74,8 @@ export function normalizeClip(raw: Partial<Clip> & Pick<Clip, 'id' | 'kind' | 't
     scaleY: typeof raw.scaleY === 'number' ? raw.scaleY : 1,
     flipH: !!raw.flipH,
     flipV: !!raw.flipV,
-    transitionIn: { ...base.transitionIn, ...(raw.transitionIn ?? {}) },
+    transitionIn: normalizeTransition(raw.transitionIn),
+    transitionOut: normalizeTransition(raw.transitionOut),
     adjust: { ...defaultAdjust(), ...(raw.adjust ?? {}) }
   }
 }
@@ -122,6 +125,7 @@ export function duplicateClip(clips: Clip[], id: string): { clips: Clip[]; id: s
     id: uid('clip'),
     startMs: c.startMs + c.durationMs,
     transitionIn: { ...c.transitionIn },
+    transitionOut: { ...c.transitionOut },
     adjust: { ...c.adjust }
   }
   return { clips: [...clips, copy], id: copy.id }

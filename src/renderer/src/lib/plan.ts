@@ -81,7 +81,8 @@ function segment(c: Clip, m: MediaItem, volume: number): ExportSegment {
     x: c.x,
     y: c.y,
     rotation: c.rotation,
-    transitionIn: { ...c.transitionIn }
+    transitionIn: { ...c.transitionIn },
+    transitionOut: { ...c.transitionOut }
   }
 }
 

@@ -10,7 +10,15 @@ export interface ProbeResult {
   hasAudio: boolean
 }
 
-export type TransitionKind = 'none' | 'crossfade' | 'fadeBlack' | 'fadeWhite'
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'fadeBlack'
+  | 'fadeWhite'
+  | 'slideLeft'
+  | 'slideRight'
+  | 'zoomIn'
+  | 'zoomOut'
 
 /** One entry on the exporter's video or audio track, in timeline order. All times ms. */
 export interface ExportSegment {
@@ -44,7 +52,8 @@ export interface ExportSegment {
   x: number
   y: number
   rotation: number
-  transitionIn: { kind: TransitionKind; durationMs: number }
+  transitionIn: { type: TransitionType; durationMs: number }
+  transitionOut?: { type: TransitionType; durationMs: number }
 }
 
 export type ExportAudio = ExportSegment
@@ -103,6 +112,7 @@ export interface CraftCutBridge {
   pickFiles: () => Promise<string[]>
   probe: (file: string) => Promise<ProbeResult>
   thumbnail: (file: string, at: number) => Promise<string | null>
+  filmstrip: (file: string, duration: number, count?: number) => Promise<string[]>
   waveform: (file: string, buckets: number) => Promise<number[]>
 
   saveProject: (
@@ -139,6 +149,8 @@ const api: CraftCutBridge = {
   probe: (file: string): Promise<ProbeResult> => ipcRenderer.invoke('media:probe', file),
   thumbnail: (file: string, at: number): Promise<string | null> =>
     ipcRenderer.invoke('media:thumbnail', file, at),
+  filmstrip: (file: string, duration: number, count = 6): Promise<string[]> =>
+    ipcRenderer.invoke('media:filmstrip', file, duration, count),
   waveform: (file: string, buckets: number): Promise<number[]> =>
     ipcRenderer.invoke('media:waveform', file, buckets),
 

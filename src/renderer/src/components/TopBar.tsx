@@ -5,6 +5,7 @@ import {
   FilePlus2,
   FolderOpen,
   Keyboard,
+  Menu as MenuIcon,
   Redo2,
   Save,
   Settings,
@@ -46,10 +47,17 @@ export default function TopBar(p: {
   onExport: () => void
 }): React.ReactNode {
   const [draft, setDraft] = useState(p.name)
+  const [menuOpen, setMenuOpen] = useState(false)
   const focused = useRef(false)
   useEffect(() => {
     if (!focused.current) setDraft(p.name)
   }, [p.name])
+  useEffect(() => {
+    if (!menuOpen) return
+    const close = (): void => setMenuOpen(false)
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [menuOpen])
 
   const pill = p.ffmpeg
   const pillTone = !pill
@@ -59,10 +67,39 @@ export default function TopBar(p: {
       : 'text-danger'
 
   return (
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
       <div className="flex items-center gap-2 pr-1">
         <Logo />
         <span className="text-[13px] font-bold tracking-wide text-mist-100">CraftCut</span>
+      </div>
+
+      <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+        <button className="cc-icon-btn w-auto gap-1 px-2" onClick={() => setMenuOpen((v) => !v)}>
+          <MenuIcon size={15} />
+          <ChevronDown size={12} className="opacity-70" />
+        </button>
+        {menuOpen ? (
+          <div className="cc-panel absolute left-0 top-9 z-50 min-w-[190px] rounded-lg py-1 shadow-2xl">
+            {[
+              { label: 'New Project', hint: 'Ctrl+N', run: p.onNew },
+              { label: 'Open Project…', hint: 'Ctrl+O', run: p.onOpen },
+              { label: 'Save Project', hint: 'Ctrl+S', run: p.onSave },
+              { label: 'Settings…', hint: '', run: p.onSettings }
+            ].map((item) => (
+              <button
+                key={item.label}
+                className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[11.5px] text-mist-100 hover:bg-hover"
+                onClick={() => {
+                  setMenuOpen(false)
+                  item.run()
+                }}
+              >
+                <span>{item.label}</span>
+                <span className="tnum text-[10px] text-mist-500">{item.hint}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="mx-1 h-5 w-px bg-line" />

@@ -13,6 +13,9 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
   {
     title: 'Editing',
     items: [
+      ['Ctrl + C', 'Copy clip'],
+      ['Ctrl + X', 'Cut clip'],
+      ['Ctrl + V', 'Paste at playhead'],
       ['Ctrl + Z', 'Undo'],
       ['Ctrl + Shift + Z', 'Redo'],
       ['Ctrl + B', 'Split clip at playhead'],
@@ -27,10 +30,12 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
     title: 'Playback & timeline',
     items: [
       ['Space', 'Play / pause'],
+      ['Drag ruler', 'Scrub the playhead (works while playing)'],
       ['← / →', 'Step one frame'],
       ['Home / End', 'Jump to start / end'],
-      ['V', 'Select tool'],
+      ['Shift + Wheel', 'Scroll the timeline sideways'],
       ['Alt + drag', 'Bypass canvas guide snap'],
+      ['V', 'Select tool'],
       ['+ / −', 'Zoom timeline in / out']
     ]
   }

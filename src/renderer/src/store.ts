@@ -6,7 +6,7 @@ import type {
   Fps,
   RatioId,
   TrackKind,
-  TransitionKind
+  TransitionType
 } from './types'
 import { clipEndMs, laneKey, laneOfClip } from './types'
 import {
@@ -18,6 +18,7 @@ import {
   uid
 } from './lib/edit'
 import { assignLayer } from './lib/layers'
+import { clampTransitionMs } from './lib/transitions'
 import { textPreset } from './lib/presets'
 
 export type { Clip, ClipKind, RatioId, TrackKind }
@@ -84,14 +85,14 @@ export function defaultProject(): Project {
 /** Temporary hover preview applied to one clip on the live Player canvas. */
 export type HoverPreview =
   | { kind: 'filter'; clipId: string; preset: FilterPreset }
-  | { kind: 'transition'; clipId: string; transition: TransitionKind }
+  | { kind: 'transition'; clipId: string; transition: TransitionType; dir: 'in' | 'out' }
   | { kind: 'textPreset'; presetId: string }
 
 /** Shared in-app drag payload so HTML5 drags stay reliable across Chromium/Linux. */
 export type DragAssetPayload =
   | { kind: 'media'; mediaId: string }
   | { kind: 'text'; presetId: string }
-  | { kind: 'transition'; transition: TransitionKind }
+  | { kind: 'transition'; transition: TransitionType; dir?: 'in' | 'out' }
   | { kind: 'filter'; preset: FilterPreset }
 
 export type GridMode = 'off' | 'thirds' | 'safe'
@@ -120,6 +121,8 @@ export interface EditorState {
   future: Snapshot[]
   hoverPreview: HoverPreview | null
   dragAsset: DragAssetPayload | null
+  /** Last copied/cut clip, with every property preserved. */
+  clipboard: Clip | null
 
   // UI preferences shared across panels.
   zoom: number
@@ -153,8 +156,13 @@ export interface EditorState {
   splitClip: (id: string, atMs: number) => void
   duplicate: (id: string) => void
   addTextPreset: (presetId: string, atMs?: number, preferredLayer?: number) => void
-  applyTransition: (id: string, kind: TransitionKind) => void
+  applyTransition: (id: string, type: TransitionType, dir?: 'in' | 'out') => void
+  setTransitionDuration: (id: string, dir: 'in' | 'out', ms: number) => void
   applyFilter: (id: string, preset: FilterPreset) => void
+
+  copyClip: (id: string) => Clip | null
+  cutClip: (id: string) => Clip | null
+  pasteClip: (atMs?: number) => Clip | null
 
   toggleTrackFlag: (track: TrackKind, key: keyof TrackFlags) => void
   toggleLaneFlag: (key: string, flag: keyof TrackFlags) => void
@@ -172,7 +180,12 @@ export interface EditorState {
 }
 
 function cloneClip(c: Clip): Clip {
-  return { ...c, transitionIn: { ...c.transitionIn }, adjust: { ...c.adjust } }
+  return {
+    ...c,
+    transitionIn: { ...c.transitionIn },
+    transitionOut: { ...c.transitionOut },
+    adjust: { ...c.adjust }
+  }
 }
 
 function cloneLaneFlags(map: LaneFlagMap): LaneFlagMap {
@@ -210,7 +223,9 @@ export function applyHoverPreview(clips: Clip[], hover: HoverPreview | null): Cl
     if (hover.kind === 'filter') {
       return { ...c, adjust: { ...c.adjust, filterPreset: hover.preset } }
     }
-    return { ...c, transitionIn: { ...c.transitionIn, kind: hover.transition } }
+    return hover.dir === 'out'
+      ? { ...c, transitionOut: { ...c.transitionOut, type: hover.transition } }
+      : { ...c, transitionIn: { ...c.transitionIn, type: hover.transition } }
   })
 }
 
@@ -232,6 +247,7 @@ export const useStudio = create<EditorState>((set, get) => ({
   future: [],
   hoverPreview: null,
   dragAsset: null,
+  clipboard: null,
 
   zoom: 60,
   snap: true,
@@ -352,12 +368,33 @@ export const useStudio = create<EditorState>((set, get) => ({
     set({ ...commit(s), clips: [...s.clips, clip], selection: clip.id })
   },
 
-  applyTransition: (id, kind) => {
+  applyTransition: (id, type, dir = 'in') => {
     const s = get()
     set({
       ...commit(s),
       clips: s.clips.map((c) =>
-        c.id === id ? { ...c, transitionIn: { ...c.transitionIn, kind } } : c
+        c.id === id
+          ? dir === 'out'
+            ? { ...c, transitionOut: { ...c.transitionOut, type } }
+            : { ...c, transitionIn: { ...c.transitionIn, type } }
+          : c
+      )
+    })
+  },
+
+  setTransitionDuration: (id, dir, ms) => {
+    const s = get()
+    const clip = s.clips.find((c) => c.id === id)
+    if (!clip) return
+    const value = clampTransitionMs(ms, clip.durationMs)
+    set({
+      ...commit(s),
+      clips: s.clips.map((c) =>
+        c.id === id
+          ? dir === 'out'
+            ? { ...c, transitionOut: { ...c.transitionOut, durationMs: value } }
+            : { ...c, transitionIn: { ...c.transitionIn, durationMs: value } }
+          : c
       )
     })
   },
@@ -370,6 +407,37 @@ export const useStudio = create<EditorState>((set, get) => ({
         c.id === id ? { ...c, adjust: { ...c.adjust, filterPreset: preset } } : c
       )
     })
+  },
+
+  copyClip: (id) => {
+    const c = get().clips.find((x) => x.id === id)
+    if (!c) return null
+    const copy = cloneClip(c)
+    set({ clipboard: copy })
+    return copy
+  },
+
+  cutClip: (id) => {
+    const c = get().clips.find((x) => x.id === id)
+    if (!c) return null
+    const copy = cloneClip(c)
+    set({ clipboard: copy })
+    get().removeClip(id)
+    return copy
+  },
+
+  pasteClip: (atMs) => {
+    const s = get()
+    const src = s.clipboard
+    if (!src) return null
+    const startMs = Math.max(0, Math.round(atMs ?? s.playheadMs))
+    const copy: Clip = { ...cloneClip(src), id: uid('clip'), startMs }
+    // Never overwrite: resolve to the next free lane above (visual) or below
+    // (audio) when the preferred layer is occupied at this time.
+    const layer = assignLayer(s.clips, copy, src.layer)
+    const placed: Clip = { ...copy, layer }
+    set({ ...commit(s), clips: [...s.clips, placed], selection: placed.id })
+    return placed
   },
 
   toggleTrackFlag: (track, key) =>
@@ -496,7 +564,7 @@ export const useStudio = create<EditorState>((set, get) => ({
     return JSON.stringify(
       {
         format: 'craftcut',
-        version: 3,
+        version: 4,
         app: 'CraftCut',
         project: s.project,
         trackFlags: s.trackFlags,

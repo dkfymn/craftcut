@@ -1,4 +1,4 @@
-import type { Clip, FilterPreset, TextAlign, TransitionKind } from '../types'
+import type { Clip, FilterPreset, TextAlign } from '../types'
 import { defaultAdjust } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -112,20 +112,10 @@ export function textPreset(id: string): TextPreset | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Transitions.
+// Transitions (re-exported from lib/transitions so there is one definition).
 // ---------------------------------------------------------------------------
-export interface TransitionOption {
-  id: TransitionKind
-  label: string
-  hint: string
-}
-
-export const TRANSITIONS: TransitionOption[] = [
-  { id: 'none', label: 'None', hint: 'Hard cut' },
-  { id: 'crossfade', label: 'Crossfade', hint: 'Dissolve from the previous clip' },
-  { id: 'fadeBlack', label: 'Fade to Black', hint: 'Rise from black' },
-  { id: 'fadeWhite', label: 'Fade to White', hint: 'Rise from white' }
-]
+export { TRANSITION_OPTIONS as TRANSITIONS, transitionOption } from './transitions'
+export type { TransitionOption } from './transitions'
 
 export const FONT_FAMILIES: Array<{ label: string; value: string }> = [
   { label: 'Inter', value: 'Inter, system-ui, sans-serif' },

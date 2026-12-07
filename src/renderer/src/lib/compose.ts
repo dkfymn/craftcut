@@ -3,6 +3,7 @@ import { ratioOf } from '../types'
 import type { Clip } from '../types'
 import type { HoverPreview, MediaItem, TrackFlagMap } from '../store'
 import { combinedFilter, cssFilter, textPreset } from './presets'
+import { sampleClipTransitions, type TransitionSample } from './transitions'
 import { clamp } from './format'
 import { fitRect, placedRect, type Rect } from './edit'
 
@@ -50,28 +51,22 @@ function sourceDim(
   return { w: m.width || 16, h: m.height || 9 }
 }
 
+/** Combined in/out transition sample for a clip at absolute time t. */
+export function transitionSampleAt(c: Clip, t: number): TransitionSample {
+  const local = t - c.startMs
+  const tin = c.transitionIn ?? { type: 'none' as const, durationMs: 0 }
+  const tout = c.transitionOut ?? { type: 'none' as const, durationMs: 0 }
+  return sampleClipTransitions(tin.type, tin.durationMs, tout.type, tout.durationMs, c.durationMs, local)
+}
+
 /** Fade + transition opacity for a clip at time t (0..1). */
 export function clipAlpha(c: Clip, t: number): number {
   let a = c.opacity
   const local = t - c.startMs
   if (c.fadeInMs > 0) a *= clamp(local / c.fadeInMs, 0, 1)
   if (c.fadeOutMs > 0) a *= clamp((c.durationMs - local) / c.fadeOutMs, 0, 1)
-  const tr = c.transitionIn
-  if (tr.kind === 'crossfade' && tr.durationMs > 0) {
-    a *= clamp(local / tr.durationMs, 0, 1)
-  }
+  a *= transitionSampleAt(c, t).alpha
   return clamp(a, 0, 1)
-}
-
-/** Solid wash drawn over a clip's box for fadeBlack / fadeWhite transitions. */
-function transitionWash(c: Clip, t: number): { color: string; alpha: number } | null {
-  const tr = c.transitionIn
-  if (tr.kind !== 'fadeBlack' && tr.kind !== 'fadeWhite') return null
-  if (tr.durationMs <= 0) return null
-  const local = t - c.startMs
-  if (local >= tr.durationMs) return null
-  const p = clamp(local / tr.durationMs, 0, 1)
-  return { color: tr.kind === 'fadeWhite' ? '#ffffff' : '#000000', alpha: 1 - p }
 }
 
 /** The unrotated frame-space box a clip occupies (video fit+scale, or text block). */
@@ -183,9 +178,10 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
     if (c.track === 'text') {
       if (!c.text) continue
       const lay = layoutText(ctx, c, W, H)
-      const sx = (c.scale || 1) * (c.scaleX ?? 1)
-      const sy = (c.scale || 1) * (c.scaleY ?? 1)
-      const cx = (c.x / 100) * W
+      const tr = transitionSampleAt(c, s.timeMs)
+      const sx = (c.scale || 1) * (c.scaleX ?? 1) * tr.scale
+      const sy = (c.scale || 1) * (c.scaleY ?? 1) * tr.scale
+      const cx = (c.x / 100) * W + tr.offsetX * W
       const cy = (c.y / 100) * H
       ctx.save()
       ctx.globalAlpha = clipAlpha(c, s.timeMs)
@@ -217,6 +213,17 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
         ctx.fillText(lay.lines[i], anchorX, y)
       }
       ctx.restore()
+
+      const twash = tr.wash
+      if (twash && tr.washAlpha > 0.001) {
+        ctx.save()
+        ctx.globalAlpha = tr.washAlpha
+        ctx.fillStyle = twash === 'white' ? '#ffffff' : '#000000'
+        const halfW = lay.blockW * sx
+        const halfH = lay.blockH * sy
+        ctx.fillRect(cx - Math.abs(halfW) / 2, cy - Math.abs(halfH) / 2, Math.abs(halfW), Math.abs(halfH))
+        ctx.restore()
+      }
       continue
     }
 
@@ -227,7 +234,10 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
     const { w: sw, h: sh } = sourceDim(m, el)
     const base = fitRect(sw, sh, W, H)
     const r = placedRect(c, base, W, H)
-    const cx = r.x + r.w / 2
+    const tr = transitionSampleAt(c, s.timeMs)
+    const effW = r.w * tr.scale
+    const effH = r.h * tr.scale
+    const cx = r.x + r.w / 2 + tr.offsetX * W
     const cy = r.y + r.h / 2
     ctx.save()
     ctx.globalAlpha = clipAlpha(c, s.timeMs)
@@ -236,18 +246,18 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
     if (c.rotation) ctx.rotate((c.rotation * Math.PI) / 180)
     ctx.scale(c.flipH ? -1 : 1, c.flipV ? -1 : 1)
     try {
-      ctx.drawImage(el as CanvasImageSource, -r.w / 2, -r.h / 2, r.w, r.h)
+      ctx.drawImage(el as CanvasImageSource, -effW / 2, -effH / 2, effW, effH)
     } catch {
       /* frame not ready */
     }
     ctx.restore()
 
-    const wash = transitionWash(c, s.timeMs)
-    if (wash) {
+    const wash = tr.wash
+    if (wash && tr.washAlpha > 0.001) {
       ctx.save()
-      ctx.globalAlpha = wash.alpha
-      ctx.fillStyle = wash.color
-      ctx.fillRect(r.x, r.y, r.w, r.h)
+      ctx.globalAlpha = tr.washAlpha
+      ctx.fillStyle = wash === 'white' ? '#ffffff' : '#000000'
+      ctx.fillRect(r.x + tr.offsetX * W, r.y, r.w, r.h)
       ctx.restore()
     }
   }

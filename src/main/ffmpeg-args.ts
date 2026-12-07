@@ -3,7 +3,15 @@
 // tested directly. `src/main/index.ts` imports these.
 // ---------------------------------------------------------------------------
 
-export type TransitionKind = 'none' | 'crossfade' | 'fadeBlack' | 'fadeWhite'
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'fadeBlack'
+  | 'fadeWhite'
+  | 'slideLeft'
+  | 'slideRight'
+  | 'zoomIn'
+  | 'zoomOut'
 
 export interface ExportSegment {
   file: string
@@ -34,7 +42,8 @@ export interface ExportSegment {
   x: number
   y: number
   rotation: number
-  transitionIn: { kind: TransitionKind; durationMs: number }
+  transitionIn: { type: TransitionType; durationMs: number }
+  transitionOut: { type: TransitionType; durationMs: number }
 }
 
 export interface ExportOverlay {
@@ -208,6 +217,7 @@ export function buildFfmpegArgs(plan: ExportPlan, overlayFiles: string[]): strin
     if (step.kind === 'video' && step.video) {
       const { seg, inputIdx, idx } = step.video
       const dur = Math.max(0.04, sec(seg.durationMs))
+      const start = sec(seg.startMs ?? 0)
       const fit = fitSize(seg.sw, seg.sh, W, H)
       const dw = Math.max(2, Math.round(fit.w * (seg.scale || 1) * (seg.scaleX ?? 1)))
       const dh = Math.max(2, Math.round(fit.h * (seg.scale || 1) * (seg.scaleY ?? 1)))
@@ -216,16 +226,54 @@ export function buildFfmpegArgs(plan: ExportPlan, overlayFiles: string[]): strin
       const posX = Math.round(cx - dw / 2)
       const posY = Math.round(cy - dh / 2)
 
+      const tin = seg.transitionIn ?? { type: 'none' as TransitionType, durationMs: 0 }
+      const tout = seg.transitionOut ?? { type: 'none' as TransitionType, durationMs: 0 }
+      const half = Math.max(0.04, dur / 2)
+      const inD = tin.type === 'none' ? 0 : Math.min(half, Math.max(0, sec(tin.durationMs)))
+      const outD = tout.type === 'none' ? 0 : Math.min(half, Math.max(0, sec(tout.durationMs)))
+
+      // Zoom multiplier over timeline time `t` (1 = untouched).
+      const zoomTerms: string[] = []
+      if (tin.type === 'zoomIn' && inD > 0) {
+        zoomTerms.push(`(0.6+0.4*min(max((t-${round2(start)})/${round2(inD)},0),1))`)
+      }
+      if (tin.type === 'zoomOut' && inD > 0) {
+        zoomTerms.push(`(1.4-0.4*min(max((t-${round2(start)})/${round2(inD)},0),1))`)
+      }
+      if (tout.type === 'zoomIn' && outD > 0) {
+        zoomTerms.push(`(1+0.4*(1-min(max((t-${round2(start + dur - outD)})/${round2(outD)},0),1)))`)
+      }
+      if (tout.type === 'zoomOut' && outD > 0) {
+        zoomTerms.push(`(1-0.4*(1-min(max((t-${round2(start + dur - outD)})/${round2(outD)},0),1)))`)
+      }
+      const zf = zoomTerms.length ? zoomTerms.join('*') : null
+      // The scale filter is fragile when upscaling above the base size through
+      // the overlay stage, so pre-expand the base by 1.4 and divide the factor
+      // through it: the evaluated scale factor then stays <= 1.
+      const ZOOM_BASE = 1.4
+      const dwBase = Math.round(dw * ZOOM_BASE)
+      const dhBase = Math.round(dh * ZOOM_BASE)
+
       const chain: string[] = []
       if (!seg.isImage) chain.push(`setpts=(PTS-STARTPTS)/${round2(Math.max(0.25, Math.min(4, seg.speed || 1)))}`)
-      chain.push(`scale=${dw}:${dh}`, 'setsar=1')
-      if (seg.flipH) chain.push('hflip')
-      if (seg.flipV) chain.push('vflip')
+      // Colour work runs at the source resolution, *before* the (possibly
+      // frame-varying) scale: `eq` after a dynamic `scale` can crash the
+      // overlay stage.
       chain.push(
         `eq=brightness=${round2(seg.brightness)}:contrast=${round2(1 + seg.contrast)}:saturation=${round2(seg.saturation)}`
       )
       if (seg.hue) chain.push(`hue=h=${round2(seg.hue)}`)
       if (seg.sepia > 0.001) chain.push(sepiaFilter(seg.sepia))
+      if (zf) {
+        chain.push(
+          `scale=w='trunc(${dwBase}*(${zf})/${ZOOM_BASE}/2)*2':h='trunc(${dhBase}*(${zf})/${ZOOM_BASE}/2)*2':eval=frame`
+        )
+      } else {
+        chain.push(`scale=${dw}:${dh}`)
+      }
+      chain.push('setsar=1')
+      if (seg.flipH) chain.push('hflip')
+      if (seg.flipV) chain.push('vflip')
       chain.push('format=rgba')
       if (Math.abs(seg.rotation || 0) > 0.05) {
         const rad = ((seg.rotation * Math.PI) / 180).toFixed(5)
@@ -235,31 +283,46 @@ export function buildFfmpegArgs(plan: ExportPlan, overlayFiles: string[]): strin
       if (seg.fadeInMs > 0) chain.push(`fade=t=in:st=0:d=${round2(sec(seg.fadeInMs))}:alpha=1`)
       if (seg.fadeOutMs > 0)
         chain.push(`fade=t=out:st=${round2(Math.max(0, dur - sec(seg.fadeOutMs)))}:d=${round2(sec(seg.fadeOutMs))}:alpha=1`)
-      if (seg.transitionIn.kind === 'crossfade' && seg.transitionIn.durationMs > 0) {
-        chain.push(`fade=t=in:st=0:d=${round2(sec(seg.transitionIn.durationMs))}:alpha=1`)
-      }
-      chain.push(`setpts=PTS+${round2(sec(seg.startMs ?? 0))}/TB`)
+      if (tin.type === 'fade' && inD > 0) chain.push(`fade=t=in:st=0:d=${round2(inD)}:alpha=1`)
+      if (tout.type === 'fade' && outD > 0)
+        chain.push(`fade=t=out:st=${round2(Math.max(0, dur - outD))}:d=${round2(outD)}:alpha=1`)
+      chain.push(`setpts=PTS+${round2(start)}/TB`)
 
       filters.push(`[${inputIdx}:v]${chain.join(',')}[v${idx}]`)
-      const ox = Math.abs(seg.rotation || 0) > 0.05 ? `${cx}-overlay_w/2` : `${posX}`
-      const oy = Math.abs(seg.rotation || 0) > 0.05 ? `${cy}-overlay_h/2` : `${posY}`
+
+      // Slide offsets are applied on the overlay stage, at timeline time t.
+      const inP = inD > 0 ? `min(max((t-${round2(start)})/${round2(inD)},0),1)` : '1'
+      const outP = outD > 0 ? `min(max((t-${round2(start + dur - outD)})/${round2(outD)},0),1)` : '1'
+      const slideTerms: string[] = []
+      if (tin.type === 'slideLeft' && inD > 0) slideTerms.push(`+(1-${inP})*${W}`)
+      if (tin.type === 'slideRight' && inD > 0) slideTerms.push(`-(1-${inP})*${W}`)
+      if (tout.type === 'slideLeft' && outD > 0) slideTerms.push(`-(1-${outP})*${W}`)
+      if (tout.type === 'slideRight' && outD > 0) slideTerms.push(`+(1-${outP})*${W}`)
+      const slideExpr = slideTerms.join('')
+      const dynamic = Math.abs(seg.rotation || 0) > 0.05 || zf !== null || slideTerms.length > 0
+      const ox = dynamic ? `'${cx}-overlay_w/2${slideExpr}'` : `${posX}`
+      const oy = dynamic ? `'${cy}-overlay_h/2'` : `${posY}`
       filters.push(`[${current}][v${idx}]overlay=x=${ox}:y=${oy}:eof_action=pass:repeatlast=0:format=auto[o${idx}]`)
       current = `o${idx}`
 
-      if (
-        (seg.transitionIn.kind === 'fadeBlack' || seg.transitionIn.kind === 'fadeWhite') &&
-        seg.transitionIn.durationMs > 0
-      ) {
-        const color = seg.transitionIn.kind === 'fadeWhite' ? 'white' : 'black'
-        const d = sec(seg.transitionIn.durationMs)
-        const start = sec(seg.startMs)
+      // fadeBlack / fadeWhite washes, one per active edge.
+      let washStage = 0
+      const addWash = (color: string, d: number, from: number, mode: 'in' | 'out'): void => {
+        const n = washStage++
+        const label = `wash${idx}_${n}`
+        const out = `ow${idx}_${n}`
+        const fade = mode === 'in' ? `fade=t=out:st=0:d=${round2(d)}:alpha=1` : `fade=t=in:st=0:d=${round2(d)}:alpha=1`
+        filters.push(`color=c=${color}:s=${W}x${H}:d=${round2(d)},format=rgba,${fade}[${label}]`)
         filters.push(
-          `color=c=${color}:s=${W}x${H}:d=${round2(d)},format=rgba,fade=t=out:st=0:d=${round2(d)}:alpha=1[wash${idx}]`
+          `[${current}][${label}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:enable='between(t,${round2(from)},${round2(from + d)})'[${out}]`
         )
-        filters.push(
-          `[${current}][wash${idx}]overlay=x=0:y=0:eof_action=pass:repeatlast=0:enable='between(t,${round2(start)},${round2(start + d)})'[ow${idx}]`
-        )
-        current = `ow${idx}`
+        current = out
+      }
+      if ((tin.type === 'fadeBlack' || tin.type === 'fadeWhite') && inD > 0) {
+        addWash(tin.type === 'fadeWhite' ? 'white' : 'black', inD, start, 'in')
+      }
+      if ((tout.type === 'fadeBlack' || tout.type === 'fadeWhite') && outD > 0) {
+        addWash(tout.type === 'fadeWhite' ? 'white' : 'black', outD, start + dur - outD, 'out')
       }
     } else if (step.kind === 'overlay' && step.overlay) {
       const { ov, inputIdx, idx } = step.overlay

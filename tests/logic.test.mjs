@@ -28,7 +28,15 @@ import {
   snapRect,
   snapAngle,
   combinedFilter,
-  applyHoverPreview
+  applyHoverPreview,
+  clampTransitionMs,
+  TRANSITION_OPTIONS,
+  TRANSITION_MIN_MS,
+  TRANSITION_MAX_MS,
+  sampleTransition,
+  sampleClipTransitions,
+  filmstripFrames,
+  initialWindowBounds
 } from '../tools/.tmp/logic.mjs'
 
 // ---------------------------------------------------------------------------
@@ -51,7 +59,8 @@ test('createClip fills sensible defaults', () => {
   assert.equal(c.scale, 1)
   assert.equal(c.speed, 1)
   assert.equal(c.volume, 1)
-  assert.deepEqual(c.transitionIn, { kind: 'none', durationMs: 500 })
+  assert.deepEqual(c.transitionIn, { type: 'none', durationMs: 500 })
+  assert.deepEqual(c.transitionOut, { type: 'none', durationMs: 500 })
   assert.equal(c.adjust.saturation, 1)
 })
 
@@ -189,7 +198,8 @@ function seg(over = {}) {
     x: 50,
     y: 50,
     rotation: 0,
-    transitionIn: { kind: 'none', durationMs: 500 },
+    transitionIn: { type: 'none', durationMs: 500 },
+    transitionOut: { type: 'none', durationMs: 500 },
     ...over
   }
 }
@@ -240,7 +250,7 @@ test('buildFfmpegArgs applies speed, fades and transitions', () => {
     fps: 30,
     durationMs: 4000,
     backgroundColor: '#000000',
-    video: [seg({ speed: 2, fadeInMs: 500, fadeOutMs: 500, transitionIn: { kind: 'fadeBlack', durationMs: 600 } })],
+    video: [seg({ speed: 2, fadeInMs: 500, fadeOutMs: 500, transitionIn: { type: 'fadeBlack', durationMs: 600 } })],
     audio: [],
     overlays: [],
     muted: false,
@@ -472,3 +482,200 @@ test('buildFfmpegArgs rotates clips with non-zero rotation', () => {
   assert.match(graph, /rotate=1\.57080/)
   assert.match(graph, /overlay_w\/2/)
 })
+
+// ---------------------------------------------------------------------------
+// transitions: in + out, custom duration
+// ---------------------------------------------------------------------------
+test('clampTransitionMs respects the range and half the clip length', () => {
+  assert.equal(clampTransitionMs(1000, 5000), 1000)
+  assert.equal(clampTransitionMs(50, 5000), TRANSITION_MIN_MS)
+  assert.equal(clampTransitionMs(9000, 5000), 2500)
+  assert.equal(clampTransitionMs(2000, 2000), 1000)
+})
+
+test('limited transition types are exposed for the UI', () => {
+  const ids = TRANSITION_OPTIONS.map((t) => t.id)
+  assert.deepEqual(ids, ['none', 'fade', 'fadeBlack', 'fadeWhite', 'slideLeft', 'slideRight', 'zoomIn', 'zoomOut'])
+})
+
+test('sample transition fades alpha in and out', () => {
+  const fadeIn0 = sampleTransition('fade', 1000, 4000, 0, 'in')
+  const fadeInEnd = sampleTransition('fade', 1000, 4000, 1000, 'in')
+  assert.equal(fadeIn0.alpha, 0)
+  assert.equal(fadeInEnd.alpha, 1)
+  const fadeOutStart = sampleTransition('fade', 1000, 4000, 3000, 'out')
+  const fadeOutEnd = sampleTransition('fade', 1000, 4000, 4000, 'out')
+  assert.equal(fadeOutStart.alpha, 1)
+  assert.equal(fadeOutEnd.alpha, 0)
+})
+
+test('sample transition fadeBlack / fadeWhite produce a wash', () => {
+  const black = sampleTransition('fadeBlack', 800, 4000, 0, 'in')
+  assert.equal(black.wash, 'black')
+  assert.equal(black.washAlpha, 1)
+  const white = sampleTransition('fadeWhite', 800, 4000, 4000, 'out')
+  assert.equal(white.wash, 'white')
+  assert.equal(white.washAlpha, 1)
+})
+
+test('sample transition slide and zoom carry motion parameters', () => {
+  assert.equal(sampleTransition('slideLeft', 1000, 4000, 0, 'in').offsetX, 1)
+  assert.equal(sampleTransition('slideLeft', 1000, 4000, 1000, 'in').offsetX, 0)
+  assert.equal(sampleTransition('slideRight', 1000, 4000, 0, 'in').offsetX, -1)
+  assert.ok(Math.abs(sampleTransition('zoomIn', 1000, 4000, 0, 'in').scale - 0.6) < 1e-9)
+  assert.equal(sampleTransition('zoomIn', 1000, 4000, 1000, 'in').scale, 1)
+})
+
+test('sampleClipTransitions combines in and out without overlapping', () => {
+  const mid = sampleClipTransitions('fade', 500, 'fade', 500, 4000, 2000)
+  assert.equal(mid.alpha, 1)
+  const start = sampleClipTransitions('fade', 500, 'none', 500, 4000, 0)
+  assert.equal(start.alpha, 0)
+  const end = sampleClipTransitions('none', 500, 'fade', 500, 4000, 4000)
+  assert.equal(end.alpha, 0)
+})
+
+// ---------------------------------------------------------------------------
+// filmstrip trim window
+// ---------------------------------------------------------------------------
+test('filmstripFrames selects the strip window matching the trim range', () => {
+  const strip = ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9']
+  const sub = filmstripFrames(strip, 10, 2000, 4000)
+  assert.deepEqual(sub, ['s2', 's3'])
+  assert.deepEqual(filmstripFrames(strip, 10, 0, 10000), strip)
+  assert.deepEqual(filmstripFrames([], 10, 0, 1000), [])
+})
+
+// ---------------------------------------------------------------------------
+// window bounds (Linux Mint work-area sizing)
+// ---------------------------------------------------------------------------
+test('initialWindowBounds fills the whole work area', () => {
+  const b = initialWindowBounds({ x: 0, y: 24, width: 1920, height: 1056 })
+  assert.deepEqual(b, { x: 0, y: 24, width: 1920, height: 1056 })
+  const multi = initialWindowBounds({ x: 1920, y: 0, width: 1280, height: 1024 })
+  assert.deepEqual(multi, { x: 1920, y: 0, width: 1280, height: 1024 })
+})
+
+// ---------------------------------------------------------------------------
+// buildPlan + ffmpeg: in/out transitions
+// ---------------------------------------------------------------------------
+test('buildPlan carries both transitions and the layer', () => {
+  const video = createClip('video', 'video', {
+    mediaId: 'm1',
+    startMs: 0,
+    durationMs: 4000,
+    trimEndMs: 4000,
+    layer: 0,
+    transitionIn: { type: 'fade', durationMs: 700 },
+    transitionOut: { type: 'slideLeft', durationMs: 900 }
+  })
+  const plan = buildPlan(
+    { output: 'o', ratio: '16:9', fps: 30, backgroundColor: '#000', clips: [video], media, trackFlags: flags, muted: true, crf: 20 },
+    { rasterizeText: raster }
+  )
+  assert.equal(plan.video[0].transitionIn.type, 'fade')
+  assert.equal(plan.video[0].transitionIn.durationMs, 700)
+  assert.equal(plan.video[0].transitionOut.type, 'slideLeft')
+  assert.equal(plan.video[0].transitionOut.durationMs, 900)
+})
+
+test('buildFfmpegArgs applies custom in and out transition durations', () => {
+  const plan = {
+    output: 'o',
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    durationMs: 4000,
+    backgroundColor: '#000000',
+    video: [seg({ transitionIn: { type: 'fade', durationMs: 600 }, transitionOut: { type: 'fade', durationMs: 800 } })],
+    audio: [],
+    overlays: [],
+    muted: true,
+    crf: 20
+  }
+  const graph = buildFfmpegArgs(plan, [])[buildFfmpegArgs(plan, []).indexOf('-filter_complex') + 1]
+  assert.match(graph, /fade=t=in:st=0:d=0\.600:alpha=1/)
+  assert.match(graph, /fade=t=out:st=3\.200:d=0\.800:alpha=1/)
+})
+
+test('buildFfmpegArgs renders slide and zoom transitions as motion filters', () => {
+  const slide = {
+    output: 'o',
+    width: 1280,
+    height: 720,
+    fps: 30,
+    durationMs: 3000,
+    backgroundColor: '#000000',
+    video: [seg({ transitionIn: { type: 'slideLeft', durationMs: 500 } })],
+    audio: [],
+    overlays: [],
+    muted: true,
+    crf: 20
+  }
+  const sGraph = buildFfmpegArgs(slide, [])[buildFfmpegArgs(slide, []).indexOf('-filter_complex') + 1]
+  assert.match(sGraph, /overlay=x='[^']*-overlay_w/)
+  const zoom = {
+    ...slide,
+    video: [seg({ transitionIn: { type: 'zoomIn', durationMs: 500 } })]
+  }
+  const zGraph = buildFfmpegArgs(zoom, [])[buildFfmpegArgs(zoom, []).indexOf('-filter_complex') + 1]
+  assert.match(zGraph, /scale=.*eval=frame/)
+})
+
+// ---------------------------------------------------------------------------
+// store: copy / cut / paste
+// ---------------------------------------------------------------------------
+test('copy + paste places a fresh clip at the playhead with properties intact', () => {
+  const s = useStudio.getState()
+  s.newProject()
+  const c = createClip('video', 'video', {
+    id: 'cc1',
+    startMs: 0,
+    durationMs: 2000,
+    trimEndMs: 2000,
+    x: 31,
+    rotation: 45,
+    transitionIn: { type: 'fade', durationMs: 400 },
+    transitionOut: { type: 'zoomIn', durationMs: 300 }
+  })
+  s.addClip(c)
+  s.select('cc1')
+  s.copyClip('cc1')
+  s.setPlayhead(500)
+  const pasted = useStudio.getState().pasteClip()
+  assert.ok(pasted)
+  assert.notEqual(pasted.id, 'cc1')
+  assert.equal(pasted.startMs, 500)
+  assert.equal(pasted.x, 31)
+  assert.equal(pasted.rotation, 45)
+  assert.equal(pasted.transitionIn.type, 'fade')
+  assert.equal(pasted.transitionOut.type, 'zoomIn')
+  assert.equal(useStudio.getState().clips.length, 2)
+})
+
+test('cut removes the clip but keeps it on the clipboard', () => {
+  const s = useStudio.getState()
+  s.newProject()
+  const c = createClip('text', 'text', { id: 'cx1', startMs: 0, durationMs: 1500, text: 'Cut me' })
+  s.addClip(c)
+  s.cutClip('cx1')
+  assert.equal(useStudio.getState().clips.length, 0)
+  assert.ok(useStudio.getState().clipboard)
+  assert.equal(useStudio.getState().clipboard.text, 'Cut me')
+  useStudio.getState().undo()
+  assert.equal(useStudio.getState().clips.length, 1)
+})
+
+test('paste over an occupied lane promotes to the next free overlay layer', () => {
+  const s = useStudio.getState()
+  s.newProject()
+  const base = createClip('video', 'video', { id: 'b1', startMs: 0, durationMs: 4000, trimEndMs: 4000, layer: 0 })
+  s.addClip(base)
+  s.copyClip('b1')
+  s.setPlayhead(1000)
+  const pasted = useStudio.getState().pasteClip()
+  assert.ok(pasted)
+  assert.equal(pasted.layer, 1, 'overlapping paste is promoted above the occupied layer')
+  assert.equal(useStudio.getState().clips.length, 2, 'existing clip is never overwritten')
+})
+

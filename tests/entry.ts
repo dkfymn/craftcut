@@ -4,6 +4,9 @@ export * from '../src/renderer/src/lib/plan'
 export * from '../src/renderer/src/lib/layers'
 export * from '../src/renderer/src/lib/guides'
 export * from '../src/renderer/src/lib/presets'
+export * from '../src/renderer/src/lib/transitions'
+export * from '../src/renderer/src/lib/filmstrip'
+export * from '../src/main/window-bounds'
 export * from '../src/main/ffmpeg-args'
 export {
   useStudio,

@@ -103,13 +103,8 @@ async function hydrate(id: string, file: string, kind: MediaItem['kind'], durati
     const thumb = await window.craftcut.thumbnail(file, Math.min(1, duration / 2))
     if (thumb) store().updateMedia(id, { thumb })
     if (kind === 'video' && duration > 0.5) {
-      const count = Math.min(8, Math.max(3, Math.round(duration / 2)))
-      const strip: string[] = []
-      for (let i = 0; i < count; i++) {
-        const at = (duration * i) / count
-        const t = await window.craftcut.thumbnail(file, at)
-        if (t) strip.push(t)
-      }
+      const count = Math.min(8, Math.max(5, Math.round(duration / 2)))
+      const strip = await window.craftcut.filmstrip(file, duration, count)
       if (strip.length) store().updateMedia(id, { strip })
     }
     if (kind === 'audio' || kind === 'video') {
