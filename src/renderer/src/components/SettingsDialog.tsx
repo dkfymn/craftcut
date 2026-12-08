@@ -28,8 +28,8 @@ export default function SettingsDialog({
 
   const modeHint =
     draft.ffmpegMode === 'bundled'
-      ? 'Uses the FFmpeg bundled inside CraftCut (works out of the box).'
-      : 'Uses the FFmpeg installed on this machine (apt).'
+      ? 'Uses the FFmpeg bundled inside CraftCut'
+      : 'Uses the FFmpeg installed on this machine'
 
   return (
     <Modal
@@ -57,16 +57,16 @@ export default function SettingsDialog({
                 key={mode}
                 onClick={() => setDraft({ ...draft, ffmpegMode: mode })}
                 className={cn(
-                  'rounded-lg border px-3 py-2 text-left',
-                  draft.ffmpegMode === mode ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                  'rounded-xl border p-3 text-left transition-colors',
+                  draft.ffmpegMode === mode ? 'border-accent bg-hover' : 'border-line bg-elev hover:border-line-strong'
                 )}
               >
-                <div className="text-[12px] font-medium text-mist-100">{mode === 'bundled' ? 'Bundled Static' : 'System'}</div>
-                <div className="text-[10px] text-mist-500">{mode === 'bundled' ? 'ffmpeg-static / ffprobe-static' : 'this machine'}</div>
+                <div className="text-[12px] font-medium text-mist-100">{mode === 'bundled' ? 'Bundled static' : 'System'}</div>
+                <div className="font-mono text-[11px] text-mist-500">{mode === 'bundled' ? 'ffmpeg-static / ffprobe-static' : 'this machine'}</div>
               </button>
             ))}
           </div>
-          <span className="text-[10.5px] leading-snug text-mist-500">{modeHint}</span>
+          <span className="text-[12px] text-mist-500">{modeHint}</span>
         </div>
 
         {draft.ffmpegMode === 'system' ? (
@@ -94,22 +94,22 @@ export default function SettingsDialog({
           </>
         ) : null}
 
-        <div className="rounded-lg border border-line bg-elev p-3">
+        <div className="rounded-xl border border-line bg-elev p-3">
           <div className="flex items-center justify-between">
             <span className="cc-label">Engine check</span>
             <button className="cc-btn" onClick={() => void check()} disabled={checking}>
-              <RefreshCw size={13} className={checking ? 'animate-spin' : ''} />
+              <RefreshCw size={16} strokeWidth={1.5} className={checking ? 'animate-spin' : ''} />
               Check
             </button>
           </div>
           {status ? (
-            <div className="mt-2 flex items-start gap-2 text-[11px]">
-              {status.ok ? <CheckCircle2 size={15} className="mt-0.5 text-ok" /> : <XCircle size={15} className="mt-0.5 text-danger" />}
+            <div className="mt-3 flex items-start gap-2 text-[12px]">
+              {status.ok ? <CheckCircle2 size={16} strokeWidth={1.5} className="mt-0.5 text-ok" /> : <XCircle size={16} strokeWidth={1.5} className="mt-0.5 text-danger" />}
               <div className="min-w-0">
                 <div className={status.ok ? 'text-ok' : 'text-danger'}>
                   {status.ok ? `FFmpeg ${status.version}` : `Not found: ${status.error ?? 'unknown'}`}
                 </div>
-                <div className="truncate font-mono text-[10px] text-mist-500">{status.path || status.mode}</div>
+                <div className="truncate font-mono text-[11px] text-mist-500">{status.path || status.mode}</div>
               </div>
             </div>
           ) : null}

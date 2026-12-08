@@ -26,7 +26,6 @@ import {
   ArrowRightToLine,
   Snowflake,
   Unlink,
-  Upload,
   X
 } from 'lucide-react'
 import {
@@ -44,7 +43,7 @@ import { filmstripFrames } from '../lib/filmstrip'
 import { assignLayer, deriveLanes, maxVisualLayer, minAudioLayer, type LaneDescriptor } from '../lib/layers'
 import { freezeFrameAtPlayhead, importFiles, insertMediaAt } from '../lib/import'
 import { textPreset } from '../lib/presets'
-import { Tip } from './ui'
+import { Keycap, Tip } from './ui'
 import { cn } from '../lib/utils'
 
 interface Props {
@@ -444,21 +443,21 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-shell">
-      <div className="flex h-[42px] shrink-0 items-center gap-1.5 border-b border-line bg-panel/95 px-2.5">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
         <div className="cc-tool-group">
           <Tip label="Select tool · V">
-            <button className="cc-icon-btn active">
-              <MousePointer2 size={14} />
+            <button className="cc-icon-btn active" aria-label="Select tool">
+              <MousePointer2 size={16} strokeWidth={1.5} />
             </button>
           </Tip>
-          <ToolButton icon={<Undo2 size={14} />} label="Undo · Ctrl+Z" disabled={past.length === 0} onClick={undo} />
-          <ToolButton icon={<Redo2 size={14} />} label="Redo · Ctrl+Shift+Z" disabled={future.length === 0} onClick={redo} />
+          <ToolButton icon={<Undo2 size={16} strokeWidth={1.5} />} label="Undo · Ctrl Z" disabled={past.length === 0} onClick={undo} />
+          <ToolButton icon={<Redo2 size={16} strokeWidth={1.5} />} label="Redo · Ctrl Shift Z" disabled={future.length === 0} onClick={redo} />
         </div>
 
         <div className="cc-tool-group">
           <ToolButton
-            icon={<Scissors size={14} />}
-            label="Split at playhead · Ctrl+B"
+            icon={<Scissors size={16} strokeWidth={1.5} />}
+            label="Split at playhead · Ctrl B"
             disabled={!selection}
             onClick={() => {
               if (selection) {
@@ -467,31 +466,31 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
               }
             }}
           />
-          <ToolButton icon={<ArrowLeftToLine size={14} />} label="Trim start to playhead" disabled={!selection} onClick={() => trimSelectedTo('left')} />
-          <ToolButton icon={<ArrowRightToLine size={14} />} label="Trim end to playhead" disabled={!selection} onClick={() => trimSelectedTo('right')} />
-          <ToolButton icon={<Trash2 size={14} />} label="Delete clip · Del" disabled={!selection} onClick={() => deleteSelected()} />
+          <ToolButton icon={<ArrowLeftToLine size={16} strokeWidth={1.5} />} label="Trim start to playhead" disabled={!selection} onClick={() => trimSelectedTo('left')} />
+          <ToolButton icon={<ArrowRightToLine size={16} strokeWidth={1.5} />} label="Trim end to playhead" disabled={!selection} onClick={() => trimSelectedTo('right')} />
+          <ToolButton icon={<Trash2 size={16} strokeWidth={1.5} />} label="Delete clip · Del" disabled={!selection} onClick={() => deleteSelected()} />
         </div>
 
         <div className="cc-tool-group">
           <ToolButton
-            icon={<Copy size={14} />}
-            label="Copy clip · Ctrl+C"
+            icon={<Copy size={16} strokeWidth={1.5} />}
+            label="Copy clip · Ctrl C"
             disabled={!selection}
             onClick={() => {
               if (selection && copyClip(selection)) onStatus('Copied clip')
             }}
           />
           <ToolButton
-            icon={<ScissorsLineDashed size={14} />}
-            label="Cut clip · Ctrl+X"
+            icon={<ScissorsLineDashed size={16} strokeWidth={1.5} />}
+            label="Cut clip · Ctrl X"
             disabled={!selection}
             onClick={() => {
               if (selection && cutClip(selection)) onStatus('Cut clip')
             }}
           />
           <ToolButton
-            icon={<ClipboardPaste size={14} />}
-            label="Paste at playhead · Ctrl+V"
+            icon={<ClipboardPaste size={16} strokeWidth={1.5} />}
+            label="Paste at playhead · Ctrl V"
             disabled={!clipboard}
             onClick={() => {
               const pasted = pasteClip(playheadMs)
@@ -499,8 +498,8 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
             }}
           />
           <ToolButton
-            icon={<Copy size={14} />}
-            label="Duplicate clip · Ctrl+D"
+            icon={<Copy size={16} strokeWidth={1.5} />}
+            label="Duplicate clip · Ctrl D"
             disabled={!selection}
             onClick={() => {
               if (selection) {
@@ -513,7 +512,7 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
 
         <div className="cc-tool-group">
           <ToolButton
-            icon={<Type size={14} />}
+            icon={<Type size={16} strokeWidth={1.5} />}
             label="Add text · T"
             onClick={() => {
               addTextPreset('default', playheadMs)
@@ -521,7 +520,7 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
             }}
           />
           <ToolButton
-            icon={<Unlink size={14} />}
+            icon={<Unlink size={16} strokeWidth={1.5} />}
             label="Detach audio to separate track"
             disabled={!canDetach}
             onClick={() => {
@@ -531,88 +530,88 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
             }}
           />
           <ToolButton
-            icon={<Snowflake size={14} />}
+            icon={<Snowflake size={16} strokeWidth={1.5} />}
             label="Freeze frame at playhead"
             disabled={!canFreeze}
             onClick={() => {
               if (selection) void freezeFrameAtPlayhead(selection, playheadMs, onStatus)
             }}
           />
-          <ToolButton icon={<FlipHorizontal2 size={14} />} label="Mirror selected clip" disabled={!selection} onClick={() => flipSelected()} />
-          <ToolButton icon={<RotateCw size={14} />} label="Rotate selected clip 90°" disabled={!selection} onClick={() => rotateSelected()} />
+          <ToolButton icon={<FlipHorizontal2 size={16} strokeWidth={1.5} />} label="Mirror selected clip" disabled={!selection} onClick={() => flipSelected()} />
+          <ToolButton icon={<RotateCw size={16} strokeWidth={1.5} />} label="Rotate selected clip 90°" disabled={!selection} onClick={() => rotateSelected()} />
         </div>
 
         <div className="cc-tool-group">
           <Tip label="Mark export In point · I">
             <button
-              className={cn('cc-icon-btn w-auto px-1.5 text-[10.5px] font-semibold', rangeInMs != null && 'active')}
+              className={cn('cc-icon-btn w-auto px-2 font-mono text-[11px] font-medium', rangeInMs != null && 'active')}
               onClick={() => {
                 setRangeIn(playheadMs)
                 onStatus(`In point set at ${timecode(playheadMs)}`)
               }}
             >
-              [I
+              I
             </button>
           </Tip>
           <Tip label="Mark export Out point · O">
             <button
-              className={cn('cc-icon-btn w-auto px-1.5 text-[10.5px] font-semibold', rangeOutMs != null && 'active')}
+              className={cn('cc-icon-btn w-auto px-2 font-mono text-[11px] font-medium', rangeOutMs != null && 'active')}
               onClick={() => {
                 setRangeOut(playheadMs)
                 onStatus(`Out point set at ${timecode(playheadMs)}`)
               }}
             >
-              O]
+              O
             </button>
           </Tip>
           {hasRange ? (
-            <Tip label="Clear In/Out range · Shift+X">
+            <Tip label="Clear In/Out range · Shift X">
               <button
-                className="cc-icon-btn text-warn"
+                className="cc-icon-btn text-accent"
                 onClick={() => {
                   clearRange()
                   onStatus('Cleared In/Out export range')
                 }}
               >
-                <X size={13} />
+                <X size={16} strokeWidth={1.5} />
               </button>
             </Tip>
           ) : null}
         </div>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-2">
           <div className="cc-tool-group">
             <Tip label="Snap / Magnet">
-              <button className={cn('cc-icon-btn', snap && 'active')} onClick={toggleSnap}>
-                <Magnet size={14} />
+              <button className={cn('cc-icon-btn', snap && 'active')} onClick={toggleSnap} aria-label="Toggle snap">
+                <Magnet size={16} strokeWidth={1.5} />
               </button>
             </Tip>
             <Tip label="Auto-ripple after moves">
-              <button className={cn('cc-icon-btn', autoRipple && 'active')} onClick={toggleRipple}>
-                <Waves size={14} />
+              <button className={cn('cc-icon-btn', autoRipple && 'active')} onClick={toggleRipple} aria-label="Toggle auto ripple">
+                <Waves size={16} strokeWidth={1.5} />
               </button>
             </Tip>
             <Tip label="Fit timeline to view">
-              <button className="cc-icon-btn" onClick={fitToView}>
-                <Maximize size={14} />
+              <button className="cc-icon-btn" onClick={fitToView} aria-label="Fit timeline to view">
+                <Maximize size={16} strokeWidth={1.5} />
               </button>
             </Tip>
           </div>
           <div className="flex items-center gap-1">
-            <button className="cc-icon-btn" onClick={() => zoomBy(1 / 1.3)} title="Zoom out">
-              <ZoomOut size={14} />
+            <button className="cc-icon-btn" onClick={() => zoomBy(1 / 1.3)} title="Zoom out" aria-label="Zoom out">
+              <ZoomOut size={16} strokeWidth={1.5} />
             </button>
             <input
               type="range"
-              className="w-[100px]"
+              className="w-24"
               min={8}
               max={400}
               step={1}
               value={Math.round(pps)}
               onChange={(e) => setZoom(Number(e.target.value))}
             />
-            <button className="cc-icon-btn" onClick={() => zoomBy(1.3)} title="Zoom in">
-              <ZoomIn size={14} />
+            <button className="cc-icon-btn" onClick={() => zoomBy(1.3)} title="Zoom in" aria-label="Zoom in">
+              <ZoomIn size={16} strokeWidth={1.5} />
             </button>
           </div>
         </div>
@@ -640,8 +639,8 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
           ref={scrollRef}
           data-dropzone="timeline"
           className={cn(
-            'relative min-h-0 flex-1 overflow-auto transition-shadow',
-            (osDrag || dragAsset !== null) && 'shadow-[inset_0_0_0_2px_rgba(0,214,229,0.55)]'
+            'relative min-h-0 flex-1 overflow-auto transition-colors',
+            (osDrag || dragAsset !== null) && 'ring-1 ring-inset ring-accent/60'
           )}
           onDragOver={(e) => {
             if (!hasFiles(e) && !hasAsset(e) && !dragAsset) return
@@ -755,24 +754,24 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
               })}
               {rangeInMs != null && rangeOutMs != null && rangeOutMs > rangeInMs ? (
                 <div
-                  className="pointer-events-none absolute inset-y-0 border-x-2 border-accent-2 bg-accent/20"
+                  className="pointer-events-none absolute inset-y-0 border-x-2 border-accent bg-accent/15"
                   style={{
                     left: (rangeInMs / 1000) * pps,
                     width: Math.max(4, ((rangeOutMs - rangeInMs) / 1000) * pps)
                   }}
                 >
-                  <span className="absolute left-1 bottom-0.5 text-[8.5px] font-semibold uppercase tracking-wide text-accent-2">
-                    In → Out
+                  <span className="font-mono absolute bottom-0.5 left-1 text-[10px] font-medium text-accent-2">
+                    In – Out
                   </span>
                 </div>
               ) : rangeInMs != null ? (
                 <div
-                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent-2"
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent"
                   style={{ left: (rangeInMs / 1000) * pps }}
                 />
               ) : rangeOutMs != null ? (
                 <div
-                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent-2"
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent"
                   style={{ left: (rangeOutMs / 1000) * pps }}
                 />
               ) : null}
@@ -800,8 +799,8 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
                 }}
               >
                 {row.phantom ? (
-                  <div className="pointer-events-none flex h-full items-center gap-1.5 px-2 text-[10px] uppercase tracking-wide text-accent-2/70">
-                    <span className="rounded border border-dashed border-accent/50 px-1.5 py-0.5">
+                  <div className="pointer-events-none flex h-full items-center gap-2 px-2 text-[11px] text-accent-2/80">
+                    <span className="rounded border border-dashed border-accent/50 px-2 py-0.5">
                       {row.kind === 'visual' ? 'Overlay layer' : 'Audio layer'}
                     </span>
                   </div>
@@ -868,18 +867,20 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
 
             {clips.length === 0 && !externalDragging ? (
               <div className="pointer-events-none absolute inset-x-0 flex items-center justify-center py-6" style={{ top: RULER_H + 80 }}>
-                <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-dashed border-line-strong bg-panel/70 px-4 py-2.5 text-[11.5px] text-mist-300 backdrop-blur-sm">
-                  <span>Drop video, photo or audio onto the timeline, or</span>
-                  <button className="cc-btn cc-btn-primary h-7 px-2.5 text-[11px]" onClick={onImport}>
-                    <Upload size={12} />
-                    Import Media
+                <div className="pointer-events-auto flex items-center gap-2 text-[12px] text-mist-500">
+                  <span>Drop media onto the timeline, or</span>
+                  <button
+                    className="font-medium text-mist-100 underline decoration-line-strong underline-offset-4 transition-colors hover:text-accent-2"
+                    onClick={onImport}
+                  >
+                    import files
                   </button>
                 </div>
               </div>
             ) : null}
 
             {guideMs != null ? (
-              <div className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-accent-2/80" style={{ left: (guideMs / 1000) * pps }} />
+              <div className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-accent" style={{ left: (guideMs / 1000) * pps }} />
             ) : null}
 
             <div className="pointer-events-none absolute top-0 bottom-0 z-20" style={{ left: playheadX }}>
@@ -891,9 +892,9 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
                   setPlayhead(timeAt(e.clientX))
                 }}
               >
-                <div className="absolute left-[5px] top-0 h-3 w-3 rotate-45 rounded-[2px] bg-accent-2 shadow" />
+                <div className="absolute left-[5px] top-0 h-3 w-3 rotate-45 rounded-[2px] bg-accent" />
               </div>
-              <div className="absolute left-0 top-0 h-full w-[2px] bg-accent-2" />
+              <div className="absolute left-0 top-0 h-full w-[2px] bg-accent" />
             </div>
           </div>
         </div>
@@ -1057,8 +1058,8 @@ function TimelineMenu({
   ]
   return (
     <div
-      className="cc-panel fixed z-50 min-w-[190px] rounded-lg py-1 shadow-2xl"
-      style={{ left: Math.min(state.x, window.innerWidth - 200), top: Math.min(state.y, window.innerHeight - 200) }}
+      className="cc-panel fixed z-50 min-w-[216px] rounded-xl p-1"
+      style={{ left: Math.min(state.x, window.innerWidth - 224), top: Math.min(state.y, window.innerHeight - 240) }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {items.map((it) => (
@@ -1067,12 +1068,12 @@ function TimelineMenu({
           disabled={it.disabled}
           onClick={() => onAction(it.id)}
           className={cn(
-            'flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[11.5px]',
+            'flex h-8 w-full items-center justify-between gap-6 rounded-lg px-3 text-left text-[12px] transition-colors',
             it.disabled ? 'cursor-default text-mist-500/60' : 'text-mist-100 hover:bg-hover'
           )}
         >
           <span>{it.label}</span>
-          <span className="tnum text-[10px] text-mist-500">{it.hint}</span>
+          {it.hint ? <Keycap>{it.hint.replace(/\+/g, ' ')}</Keycap> : null}
         </button>
       ))}
       <button className="sr-only" onClick={onClose}>
@@ -1170,19 +1171,19 @@ function ClipBlock({
   const item = clip.mediaId ? media.find((m) => m.id === clip.mediaId) ?? null : null
   const tone =
     clip.track === 'audio'
-      ? 'border-[#3b82f6]/60 bg-[#3b82f6]/20'
+      ? 'border-blue/80 bg-blue/70'
       : clip.track === 'text'
-        ? 'border-violet/70 bg-violet/25'
-        : 'border-teal/60 bg-teal/20'
+        ? 'border-violet/80 bg-violet/70'
+        : 'border-teal/80 bg-teal/70'
   const inW = Math.min(w / 2, ((clip.transitionIn?.type ?? 'none') === 'none' ? 0 : (clip.transitionIn.durationMs / 1000) * pps))
   const outW = Math.min(w / 2, ((clip.transitionOut?.type ?? 'none') === 'none' ? 0 : (clip.transitionOut.durationMs / 1000) * pps))
 
   return (
     <div
       className={cn(
-        'group absolute top-1 bottom-1 overflow-hidden rounded-md border select-none',
+        'group absolute top-1 bottom-1 overflow-hidden rounded-[6px] border select-none',
         tone,
-        selected ? 'ring-2 ring-white' : '',
+        selected ? 'ring-2 ring-accent' : '',
         dim ? 'opacity-40' : ''
       )}
       style={{ left, width: w }}
@@ -1191,37 +1192,37 @@ function ClipBlock({
       onContextMenu={onContextMenu}
     >
       {clip.track === 'video' ? <Filmstrip item={item} clip={clip} pps={pps} /> : null}
-      {clip.track === 'audio' ? <Waveform item={item} color="#22d3ee" variant="full" /> : null}
-      {clip.track === 'video' && item?.hasAudio ? <Waveform item={item} color="#22d3ee" variant="strip" /> : null}
+      {clip.track === 'audio' ? <Waveform item={item} color="#a8c4e0" variant="full" /> : null}
+      {clip.track === 'video' && item?.hasAudio ? <Waveform item={item} color="#d8c3a5" variant="strip" /> : null}
 
       {/* transition edge shading + handles */}
       {inW > 0 ? (
         <div className="pointer-events-none absolute left-0 top-0 h-full" style={{ width: inW }}>
-          <div className="absolute inset-0 bg-gradient-to-r from-black/65 to-transparent" />
-          <div className="absolute left-0 top-0 h-full w-[3px] bg-accent-2/80" />
+          <div className="absolute inset-0 bg-black/35" />
+          <div className="absolute left-0 top-0 h-full w-[3px] bg-accent" />
         </div>
       ) : null}
       {outW > 0 ? (
         <div className="pointer-events-none absolute right-0 top-0 h-full" style={{ width: outW }}>
-          <div className="absolute inset-0 bg-gradient-to-l from-black/65 to-transparent" />
-          <div className="absolute right-0 top-0 h-full w-[3px] bg-accent-2/80" />
+          <div className="absolute inset-0 bg-black/35" />
+          <div className="absolute right-0 top-0 h-full w-[3px] bg-accent" />
         </div>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 px-1.5 pb-0.5 pt-3">
-        <span className="truncate text-[10px] font-medium text-mist-100 drop-shadow">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 px-2 pb-1 pt-2">
+        <span className="truncate rounded-[4px] bg-black/65 px-1.5 py-0.5 text-[11px] font-medium text-mist-100">
           {clip.track === 'text' ? clip.text.split('\n')[0] || 'Text' : clip.name}
         </span>
-        <span className="tnum ml-auto shrink-0 rounded bg-black/60 px-1 text-[9px] text-mist-100">
+        <span className="tnum font-mono ml-auto shrink-0 rounded-[4px] bg-black/65 px-1.5 py-0.5 text-[10px] text-mist-100">
           {(clip.durationMs / 1000).toFixed(1)}s
         </span>
       </div>
 
-      {clip.muted && clip.track !== 'text' ? <VolumeX size={11} className="absolute right-1 top-1 text-danger" /> : null}
-      {clip.flipH ? <span className="absolute left-1 top-1 text-[9px] text-mist-100/80">⇄</span> : null}
+      {clip.muted && clip.track !== 'text' ? <VolumeX size={12} strokeWidth={1.5} className="absolute right-1.5 top-1.5 text-danger" /> : null}
+      {clip.flipH ? <span className="absolute left-1.5 top-1.5 font-mono text-[10px] text-mist-100/80">⇄</span> : null}
 
-      <div className="absolute left-0 top-0 h-full w-1.5 cursor-col-resize bg-white/0 hover:bg-accent-2/70" onMouseDown={(e) => onTrimDown('trimL', e)} />
-      <div className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize bg-white/0 hover:bg-accent-2/70" onMouseDown={(e) => onTrimDown('trimR', e)} />
+      <div className="absolute left-0 top-0 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-mist-100/75" onMouseDown={(e) => onTrimDown('trimL', e)} />
+      <div className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize bg-transparent hover:bg-mist-100/75" onMouseDown={(e) => onTrimDown('trimR', e)} />
     </div>
   )
 }

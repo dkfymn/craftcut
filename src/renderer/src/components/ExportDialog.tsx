@@ -174,25 +174,25 @@ export default function ExportDialog(p: {
           </div>
         </Field>
 
-        <div className="rounded-lg border border-line bg-elev px-3 py-2">
+        <div className="rounded-xl border border-line bg-elev p-3">
           <div className="cc-label mb-1">Output folder</div>
-          <div className="truncate text-[11px] text-mist-300" title={folder}>
+          <div className="truncate font-mono text-[12px] text-mist-300" title={folder}>
             {folder}
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-lg border border-line bg-elev px-3 py-2">
+          <div className="rounded-xl border border-line bg-elev p-3">
             <div className="cc-label mb-1">Resolution</div>
-            <div className="tnum text-[12px] text-mist-100">
+            <div className="tnum font-mono text-[13px] font-medium text-mist-100">
               {r.width} × {r.height}
             </div>
-            <div className="text-[10px] text-mist-500">{r.label}</div>
+            <div className="text-[11px] text-mist-500">{r.label}</div>
           </div>
-          <div className="rounded-lg border border-line bg-elev px-3 py-2">
+          <div className="rounded-xl border border-line bg-elev p-3">
             <div className="cc-label mb-1">Duration</div>
-            <div className="tnum text-[12px] text-mist-100">{timecode(effectiveDurationMs, project.fps)}</div>
-            <div className="text-[10px] text-mist-500">
+            <div className="tnum font-mono text-[13px] font-medium text-mist-100">{timecode(effectiveDurationMs, project.fps)}</div>
+            <div className="text-[11px] text-mist-500">
               {plan.video.length} video · {plan.overlays.length} text · {plan.audio.length} audio
             </div>
           </div>
@@ -200,27 +200,27 @@ export default function ExportDialog(p: {
 
         {hasMarkedRange ? (
           <div>
-            <div className="cc-label mb-1.5">Export Range</div>
+            <div className="cc-label mb-2">Export range</div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => setExportScope('full')}
                 className={cn(
-                  'rounded-lg border px-3 py-2 text-left',
-                  exportScope === 'full' ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                  'rounded-xl border p-3 text-left transition-colors',
+                  exportScope === 'full' ? 'border-accent bg-hover' : 'border-line bg-elev hover:border-line-strong'
                 )}
               >
-                <div className="text-[12px] text-mist-100">Full Timeline</div>
-                <div className="tnum text-[10px] text-mist-500">{timecode(totalMs, project.fps)}</div>
+                <div className="text-[12px] font-medium text-mist-100">Full timeline</div>
+                <div className="tnum font-mono text-[11px] text-mist-500">{timecode(totalMs, project.fps)}</div>
               </button>
               <button
                 onClick={() => setExportScope('range')}
                 className={cn(
-                  'rounded-lg border px-3 py-2 text-left',
-                  exportScope === 'range' ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                  'rounded-xl border p-3 text-left transition-colors',
+                  exportScope === 'range' ? 'border-accent bg-hover' : 'border-line bg-elev hover:border-line-strong'
                 )}
               >
-                <div className="text-[12px] text-mist-100">Marked Range (I → O)</div>
-                <div className="tnum text-[10px] text-mist-500">
+                <div className="text-[12px] font-medium text-mist-100">Marked range (I – O)</div>
+                <div className="tnum font-mono text-[11px] text-mist-500">
                   {timecode(rangeInMs!, project.fps)} – {timecode(rangeOutMs!, project.fps)}
                 </div>
               </button>
@@ -229,29 +229,29 @@ export default function ExportDialog(p: {
         ) : null}
 
         <div>
-          <div className="cc-label mb-1.5">Quality (CRF)</div>
+          <div className="cc-label mb-2">Quality (CRF)</div>
           <div className="grid grid-cols-3 gap-2">
             {QUALITY.map((q) => (
               <button
                 key={q.id}
                 onClick={() => setQuality(q.id)}
                 className={cn(
-                  'rounded-lg border px-3 py-2 text-left',
-                  quality === q.id ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                  'rounded-xl border p-3 text-left transition-colors',
+                  quality === q.id ? 'border-accent bg-hover' : 'border-line bg-elev hover:border-line-strong'
                 )}
               >
-                <div className="text-[12px] text-mist-100">{q.label}</div>
-                <div className="text-[10px] text-mist-500">CRF {q.crf}</div>
+                <div className="text-[12px] font-medium text-mist-100">{q.label}</div>
+                <div className="font-mono text-[11px] text-mist-500">CRF {q.crf}</div>
               </button>
             ))}
           </div>
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between">
             <span className="cc-label">Progress</span>
-            <span className="tnum text-[10.5px] text-mist-300">
-              {Math.round(ratioDone * 100)}% · {elapsed.toFixed(1)}s elapsed
+            <span className="tnum font-mono text-[12px] text-mist-300">
+              {Math.round(ratioDone * 100)}% · {elapsed.toFixed(1)}s
             </span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-shell">
