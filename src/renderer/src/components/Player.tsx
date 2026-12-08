@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Film,
   Grid3x3,
   Loader2,
   Maximize2,
@@ -627,36 +626,40 @@ export default function Player({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-shell">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-panel/90 px-3 backdrop-blur-sm">
-        <div className="flex items-center gap-2">
-          <span className="cc-label">Player</span>
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-line bg-panel px-4">
+        <div className="flex items-center gap-3">
+          <span className="text-[12px] font-medium text-mist-100">Monitor</span>
           {compareOriginal ? (
-            <span className="rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-warn">
-              Original
-            </span>
+            <span className="font-mono text-[11px] font-medium text-accent-2">Original</span>
           ) : null}
           {optimizingActive ? (
-            <span className="flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] text-accent-2">
-              <Loader2 size={10} className="animate-spin" />
-              Optimizing preview…
+            <span className="flex items-center gap-1.5 text-[12px] text-mist-300">
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-accent" />
+              <span>Optimizing preview</span>
             </span>
           ) : null}
         </div>
-        <span className="tnum flex items-center gap-2 text-[10.5px] text-mist-300">
-          <span className="rounded-md bg-elev/80 px-2 py-0.5 text-mist-300">
-            {r.short} · {r.width}×{r.height} · {fps}fps
+        <span className="tnum font-mono flex items-center gap-4 text-[12px] text-mist-500">
+          <span>
+            {r.short} · {r.width}×{r.height} · {fps} fps
           </span>
-          <span className="rounded-md border border-line bg-elev/70 px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-mist-300">
-            {gridMode === 'off' ? 'No grid' : gridMode === 'thirds' ? 'Thirds' : 'Safe area'}
+          <span className="text-mist-300">
+            {gridMode === 'off' ? 'Grid off' : gridMode === 'thirds' ? 'Thirds' : 'Safe area'}
           </span>
         </span>
       </div>
 
-      <div ref={wrapRef} className="cc-stage relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-5">
-        <div className="relative shadow-[0_18px_50px_rgba(0,0,0,0.72),0_0_0_1px_rgba(255,255,255,0.06)]" style={{ lineHeight: 0 }}>
+      <div ref={wrapRef} className="cc-stage relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+        <div className="relative" style={{ lineHeight: 0 }}>
+          {/* Signature detail: 4 hairline corner registration ticks framing the calibrated monitor */}
+          <span className="pointer-events-none absolute -left-2 -top-2 h-2.5 w-2.5 border-l border-t border-mist-100/25" />
+          <span className="pointer-events-none absolute -right-2 -top-2 h-2.5 w-2.5 border-r border-t border-mist-100/25" />
+          <span className="pointer-events-none absolute -bottom-2 -left-2 h-2.5 w-2.5 border-b border-l border-mist-100/25" />
+          <span className="pointer-events-none absolute -bottom-2 -right-2 h-2.5 w-2.5 border-b border-r border-mist-100/25" />
+
           <canvas
             ref={canvasRef}
-            className="block cursor-crosshair rounded-[4px] border border-[rgba(255,255,255,0.15)] bg-black"
+            className="block cursor-crosshair border border-line-strong bg-black"
             style={canvasStyle}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
@@ -666,44 +669,41 @@ export default function Player({
           <GridOverlay mode={gridMode} />
           {guides.length > 0 ? <GuideOverlay guides={guides} W={W} H={H} /> : null}
           {pill ? (
-            <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-accent/50 bg-shell/90 px-3 py-1 text-[11px] font-medium text-accent-2 shadow-xl backdrop-blur-md">
+            <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md border border-line-strong bg-panel px-2.5 py-1 font-mono tnum text-[11px] font-medium text-mist-100">
               {pill}
             </div>
           ) : null}
           {optimizingActive ? (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/55 backdrop-blur-[2px]">
-              <div className="flex items-center gap-2.5 rounded-xl border border-accent/30 bg-panel/95 px-4 py-2.5 text-[12px] text-mist-100 shadow-2xl">
-                <Loader2 size={16} className="animate-spin text-accent-2" />
-                <span>Preparing smooth Linux preview proxy…</span>
+            <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/70">
+              <div className="flex items-center gap-2 rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-[12px] text-mist-100">
+                <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-accent" />
+                <span>Preparing preview proxy</span>
               </div>
             </div>
           ) : null}
           {activeVisuals.length === 0 ? (
-            <div className="absolute inset-0 grid place-items-center rounded-[4px] leading-normal">
-              <div className="flex max-w-[300px] flex-col items-center rounded-2xl border border-white/10 bg-panel/75 px-6 py-5 text-center shadow-2xl backdrop-blur-md">
-                <div className="mb-2.5 grid h-11 w-11 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent-2">
-                  <Film size={20} />
+            <div className="pointer-events-none absolute inset-0 grid place-items-center leading-normal">
+              <div className="flex flex-col items-center px-6 text-center">
+                <div className="text-[14px] font-medium text-mist-100">
+                  {total === 0 ? 'Empty monitor' : 'No clip at playhead'}
                 </div>
-                <div className="text-[13px] font-semibold text-mist-100">
-                  {total === 0 ? 'Start your edit' : 'Nothing at the playhead'}
-                </div>
-                <div className="tnum mt-1 text-[11px] text-mist-500">
+                <div className="tnum font-mono mt-1 text-[12px] text-mist-500">
                   {r.short} · {r.width}×{r.height} · {fps} fps
                 </div>
                 {total === 0 ? (
-                  <div className="mt-3.5 flex items-center gap-2">
+                  <div className="pointer-events-auto mt-4 flex items-center gap-2">
                     {onImport ? (
-                      <button className="cc-btn cc-btn-primary px-3 py-1.5 text-[11.5px]" onClick={onImport}>
-                        <Upload size={13} />
-                        Import Media
+                      <button className="cc-btn cc-btn-primary h-8 px-4" onClick={onImport}>
+                        <Upload size={16} strokeWidth={1.5} />
+                        <span>Import media</span>
                       </button>
                     ) : null}
                     <button
-                      className="cc-btn px-3 py-1.5 text-[11.5px]"
+                      className="cc-btn h-8 px-4"
                       onClick={() => addTextPreset('heading')}
                     >
-                      <Type size={13} />
-                      Add Title
+                      <Type size={16} strokeWidth={1.5} className="text-mist-300" />
+                      <span>Add title</span>
                     </button>
                   </div>
                 ) : null}
@@ -713,54 +713,56 @@ export default function Player({
         </div>
       </div>
 
-      <div className="flex h-[44px] shrink-0 items-center gap-2 border-t border-line bg-panel/95 px-3">
-        <span className="tnum flex w-[150px] items-center gap-1 text-[11.5px]">
-          <span className="font-semibold text-accent-2">{timecode(playheadMs, fps)}</span>
+      <div className="flex h-12 shrink-0 items-center gap-3 border-t border-line bg-panel px-4">
+        <span className="tnum font-mono flex w-40 items-center gap-1.5 text-[12px]">
+          <span className="font-medium text-mist-100">{timecode(playheadMs, fps)}</span>
           <span className="text-mist-500">/</span>
-          <span className="text-mist-300">{timecode(total, fps)}</span>
+          <span className="text-mist-500">{timecode(total, fps)}</span>
         </span>
-        <span className="mx-auto flex items-center gap-1 rounded-full border border-line bg-shell/70 px-1.5 py-0.5">
+        <span className="mx-auto flex items-center gap-1">
           <Tip label="Jump to start · Home">
-            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(0)}>
-              <SkipBack size={14} />
+            <button className="cc-icon-btn" onClick={() => setPlayhead(0)} aria-label="Jump to start">
+              <SkipBack size={16} strokeWidth={1.5} />
             </button>
           </Tip>
           <Tip label="Previous frame · ←">
-            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(playheadMs - 1000 / fps)}>
-              <ChevronLeft size={16} />
+            <button className="cc-icon-btn" onClick={() => setPlayhead(playheadMs - 1000 / fps)} aria-label="Previous frame">
+              <ChevronLeft size={16} strokeWidth={1.5} />
             </button>
           </Tip>
           <Tip label="Play / Pause · Space">
             <button
-              className="mx-0.5 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-gradient-to-br from-accent-2 to-accent text-[#031c24] shadow-[0_0_16px_rgba(0,200,215,0.35)] transition-transform hover:scale-105 active:scale-95"
+              className="mx-1 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-mist-100 text-shell transition-colors hover:bg-white active:scale-[0.98]"
               onClick={onTogglePlay}
+              aria-label={playing ? 'Pause' : 'Play'}
             >
-              {playing ? <Pause size={15} /> : <Play size={15} className="ml-0.5" />}
+              {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} className="ml-0.5" />}
             </button>
           </Tip>
           <Tip label="Next frame · →">
-            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(playheadMs + 1000 / fps)}>
-              <ChevronRight size={16} />
+            <button className="cc-icon-btn" onClick={() => setPlayhead(playheadMs + 1000 / fps)} aria-label="Next frame">
+              <ChevronRight size={16} strokeWidth={1.5} />
             </button>
           </Tip>
           <Tip label="Jump to end · End">
-            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(total)}>
-              <SkipForward size={14} />
+            <button className="cc-icon-btn" onClick={() => setPlayhead(total)} aria-label="Jump to end">
+              <SkipForward size={16} strokeWidth={1.5} />
             </button>
           </Tip>
         </span>
 
-        <div className="flex items-center justify-end gap-1.5">
-          <Tip label="Compare original (bypass filters)">
+        <div className="flex items-center justify-end gap-2">
+          <Tip label="Compare original">
             <button
               className={cn('cc-icon-btn', compareOriginal && 'active')}
               onClick={toggleCompareOriginal}
+              aria-label="Compare original"
             >
-              <Columns2 size={15} />
+              <Columns2 size={16} strokeWidth={1.5} />
             </button>
           </Tip>
           <select
-            className="cc-field w-[64px] py-1 text-[11px]"
+            className="cc-field h-8 w-16 py-0 text-[12px]"
             value={ratio}
             onChange={(e) => setProject({ ratio: e.target.value as RatioId })}
             title="Aspect ratio"
@@ -772,12 +774,12 @@ export default function Player({
             ))}
           </select>
           <Tip label="Grid: Off / Thirds / Safe area">
-            <button className={cn('cc-icon-btn', gridMode !== 'off' && 'active')} onClick={cycleGridMode}>
-              <Grid3x3 size={15} />
+            <button className={cn('cc-icon-btn', gridMode !== 'off' && 'active')} onClick={cycleGridMode} aria-label="Toggle grid">
+              <Grid3x3 size={16} strokeWidth={1.5} />
             </button>
           </Tip>
           <select
-            className="cc-field w-[64px] py-1 text-[11px]"
+            className="cc-field h-8 w-16 py-0 text-[12px]"
             value={zoom}
             onChange={(e) => setZoom(e.target.value as Zoom)}
             title="Preview zoom"
@@ -787,13 +789,13 @@ export default function Player({
             <option value="1">100%</option>
           </select>
           <Tip label="Mute · M">
-            <button className={cn('cc-icon-btn', muted && 'active')} onClick={onToggleMute}>
-              {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            <button className={cn('cc-icon-btn', muted && 'active')} onClick={onToggleMute} aria-label="Mute preview">
+              {muted || volume === 0 ? <VolumeX size={16} strokeWidth={1.5} /> : <Volume2 size={16} strokeWidth={1.5} />}
             </button>
           </Tip>
           <input
             type="range"
-            className="w-[58px]"
+            className="w-16"
             min={0}
             max={1}
             step={0.01}
@@ -803,6 +805,7 @@ export default function Player({
           <Tip label="Fullscreen preview">
             <button
               className="cc-icon-btn"
+              aria-label="Fullscreen preview"
               onClick={() => {
                 const el = wrapRef.current?.parentElement
                 if (!el) return
@@ -810,7 +813,7 @@ export default function Player({
                 else void el.requestFullscreen?.()
               }}
             >
-              <Maximize2 size={15} />
+              <Maximize2 size={16} strokeWidth={1.5} />
             </button>
           </Tip>
         </div>
@@ -846,7 +849,7 @@ function GuideOverlay({ guides, W, H }: { guides: GuideLine[]; W: number; H: num
     <div className="pointer-events-none absolute inset-0">
       {guides.map((g, i) => {
         const isCenter = g.kind === 'center'
-        const color = isCenter ? 'bg-[#22D3EE]' : g.kind === 'layer' ? 'bg-[#E879F9]' : 'bg-[#22D3EE]/70'
+        const color = isCenter ? 'bg-accent-2' : g.kind === 'layer' ? 'bg-mist-100/80' : 'bg-accent/70'
         if (g.axis === 'x') {
           return (
             <div
@@ -889,17 +892,17 @@ function drawSelection(
   const cs = corners(box, c.rotation)
   ctx.save()
   ctx.lineWidth = Math.max(1.5, W / 900)
-  ctx.strokeStyle = '#22D3EE'
+  ctx.strokeStyle = '#e59a3a'
   ctx.beginPath()
   ctx.moveTo(cs[0].x, cs[0].y)
   for (let i = 1; i < cs.length; i++) ctx.lineTo(cs[i].x, cs[i].y)
   ctx.closePath()
   ctx.stroke()
 
-  // White corner handles
+  // Neutral corner handles
   const hs = Math.max(4, W / 230)
-  ctx.fillStyle = '#FFFFFF'
-  ctx.strokeStyle = '#0B0D10'
+  ctx.fillStyle = '#ededed'
+  ctx.strokeStyle = '#0f0f10'
   ctx.lineWidth = Math.max(1, W / 1400)
   for (const corner of cs) {
     ctx.beginPath()
@@ -912,17 +915,17 @@ function drawSelection(
   const cen = rectCenter(box)
   const edgeMid = rotatePoint(cen.x, box.y + box.h, cen.x, cen.y, c.rotation)
   const rh = rotateHandlePos(box, c.rotation, rotateOffsetFrame(W))
-  ctx.strokeStyle = '#22D3EE'
+  ctx.strokeStyle = '#e59a3a'
   ctx.lineWidth = Math.max(1.2, W / 1200)
   ctx.beginPath()
   ctx.moveTo(edgeMid.x, edgeMid.y)
   ctx.lineTo(rh.x, rh.y)
   ctx.stroke()
-  ctx.fillStyle = '#22D3EE'
+  ctx.fillStyle = '#e59a3a'
   ctx.beginPath()
   ctx.arc(rh.x, rh.y, hs * 1.5, 0, Math.PI * 2)
   ctx.fill()
-  ctx.fillStyle = '#04222B'
+  ctx.fillStyle = '#0f0f10'
   ctx.beginPath()
   ctx.arc(rh.x, rh.y, hs * 0.6, 0, Math.PI * 2)
   ctx.fill()
