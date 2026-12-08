@@ -14,8 +14,8 @@ import { timecode } from './lib/format'
 import type { AppSettings, FfmpegStatus } from '../../preload/index'
 import { cn } from './lib/utils'
 
-const HEADER_H = 44
-const FOOTER_H = 22
+const HEADER_H = 48
+const FOOTER_H = 24
 const MIN_TIMELINE = 240
 
 export default function App(): React.ReactNode {
@@ -58,8 +58,8 @@ export default function App(): React.ReactNode {
   const [, setExportPhase] = useState<ExportPhase>('idle')
 
   // layout sizes
-  const [leftW, setLeftW] = useState(310)
-  const [rightW, setRightW] = useState(300)
+  const [leftW, setLeftW] = useState(280)
+  const [rightW, setRightW] = useState(280)
   const [workspacePct, setWorkspacePct] = useState(56)
   const [drag, setDrag] = useState<null | 'left' | 'right' | 'v'>(null)
 
@@ -325,15 +325,15 @@ export default function App(): React.ReactNode {
         </div>
       </div>
 
-      <footer className="flex h-[22px] shrink-0 items-center justify-between border-t border-line bg-panel px-3 text-[10.5px] text-mist-500">
+      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-line bg-panel px-4 text-[12px] text-mist-500">
         <span className="truncate">{status}</span>
-        <span className="tnum flex items-center gap-3">
-          <span>{timecode(playheadMs, project.fps)}</span>
+        <span className="tnum font-mono flex items-center gap-4">
+          <span className="text-mist-300">{timecode(playheadMs, project.fps)}</span>
           <span>
             {r.short} · {r.width}×{r.height}
           </span>
-          <span className={ffmpeg?.ok ? 'text-ok' : 'text-danger'}>
-            {ffmpeg ? (ffmpeg.ok ? `FFmpeg ${ffmpeg.version}` : 'FFmpeg missing') : '…'}
+          <span className={ffmpeg?.ok ? 'text-mist-500' : 'text-danger'}>
+            {ffmpeg ? (ffmpeg.ok ? `FFmpeg ${ffmpeg.version}` : 'FFmpeg missing') : 'Checking'}
           </span>
         </span>
       </footer>

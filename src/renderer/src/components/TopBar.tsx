@@ -10,20 +10,16 @@ import {
   Undo2
 } from 'lucide-react'
 import type { FfmpegStatus } from '../../../preload/index'
-import { Tip } from './ui'
+import { Keycap, Tip } from './ui'
 
+/** Flat geometric film-gate mark — single neutral stroke + one amber splice notch. */
 function Logo(): React.ReactNode {
   return (
-    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden>
-      <defs>
-        <linearGradient id="cc-logo" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#22D3EE" />
-          <stop offset="1" stopColor="#0891B2" />
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#cc-logo)" />
-      <path d="M12.5 10.5 L23 16 L12.5 21.5 Z" fill="#04222B" />
-      <circle cx="9" cy="16" r="2" fill="#04222B" />
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <rect x="3" y="4" width="18" height="16" rx="3" stroke="#ededed" strokeWidth="1.5" />
+      <line x1="8" y1="4" x2="8" y2="20" stroke="#ededed" strokeOpacity="0.35" strokeWidth="1.2" />
+      <rect x="11.5" y="7.5" width="2" height="9" rx="1" fill="#e59a3a" />
+      <path d="M15.5 9.5L18.5 12L15.5 14.5" stroke="#ededed" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -58,45 +54,40 @@ export default function TopBar(p: {
   }, [menuOpen])
 
   const pill = p.ffmpeg
-  const pillTone = !pill
-    ? 'text-mist-500'
-    : pill.ok
-      ? 'text-ok'
-      : 'text-danger'
 
   return (
-    <header className="relative grid h-[44px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-line bg-panel/95 px-3 shadow-[0_1px_0_rgba(255,255,255,0.03)]">
+    <header className="relative grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-line bg-panel px-4">
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-2 pr-1">
+        <div className="flex items-center gap-2 pr-2">
           <Logo />
-          <span className="text-[13px] font-bold tracking-tight text-mist-100">CraftCut</span>
+          <span className="text-[14px] font-medium text-mist-100">CraftCut</span>
         </div>
 
         <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
-          <button className="cc-btn h-7 gap-1 px-2 text-[11.5px]" onClick={() => setMenuOpen((v) => !v)}>
-            <MenuIcon size={13} />
+          <button className="cc-btn h-8 gap-1.5 px-3" onClick={() => setMenuOpen((v) => !v)}>
+            <MenuIcon size={16} strokeWidth={1.5} className="text-mist-300" />
             <span>Menu</span>
-            <ChevronDown size={11} className="opacity-70" />
+            <ChevronDown size={14} strokeWidth={1.5} className="text-mist-500" />
           </button>
           {menuOpen ? (
-            <div className="cc-panel absolute left-0 top-9 z-50 min-w-[200px] rounded-xl py-1.5 shadow-2xl">
+            <div className="cc-panel absolute left-0 top-10 z-50 min-w-[220px] rounded-xl p-1">
               {[
-                { label: 'New Project', hint: 'Ctrl+N', run: p.onNew },
-                { label: 'Open Project…', hint: 'Ctrl+O', run: p.onOpen },
-                { label: 'Save Project', hint: 'Ctrl+S', run: p.onSave },
-                { label: 'Export MP4…', hint: 'Ctrl+E', run: p.onExport },
-                { label: 'Settings…', hint: '', run: p.onSettings }
+                { label: 'New project', hint: 'Ctrl N', run: p.onNew },
+                { label: 'Open project', hint: 'Ctrl O', run: p.onOpen },
+                { label: 'Save project', hint: 'Ctrl S', run: p.onSave },
+                { label: 'Export MP4', hint: 'Ctrl E', run: p.onExport },
+                { label: 'Settings', hint: '', run: p.onSettings }
               ].map((item) => (
                 <button
                   key={item.label}
-                  className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[11.5px] text-mist-100 transition-colors hover:bg-hover"
+                  className="flex h-8 w-full items-center justify-between gap-6 rounded-lg px-3 text-left text-[12px] text-mist-100 transition-colors hover:bg-hover"
                   onClick={() => {
                     setMenuOpen(false)
                     item.run()
                   }}
                 >
                   <span>{item.label}</span>
-                  <span className="tnum text-[10px] text-mist-500">{item.hint}</span>
+                  {item.hint ? <Keycap>{item.hint}</Keycap> : null}
                 </button>
               ))}
             </div>
@@ -104,22 +95,22 @@ export default function TopBar(p: {
         </div>
 
         <div className="cc-tool-group">
-          <Tip label="Save project · Ctrl+S">
-            <button className="cc-icon-btn relative" onClick={p.onSave}>
-              <Save size={14} />
+          <Tip label="Save project · Ctrl S">
+            <button className="cc-icon-btn relative" onClick={p.onSave} aria-label="Save project">
+              <Save size={16} strokeWidth={1.5} />
               {p.dirty ? (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent-2 shadow-[0_0_6px_#2be4f0]" />
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
               ) : null}
             </button>
           </Tip>
-          <Tip label="Undo · Ctrl+Z">
-            <button className="cc-icon-btn" disabled={!p.canUndo} onClick={p.onUndo}>
-              <Undo2 size={14} />
+          <Tip label="Undo · Ctrl Z">
+            <button className="cc-icon-btn" disabled={!p.canUndo} onClick={p.onUndo} aria-label="Undo">
+              <Undo2 size={16} strokeWidth={1.5} />
             </button>
           </Tip>
-          <Tip label="Redo · Ctrl+Shift+Z">
-            <button className="cc-icon-btn" disabled={!p.canRedo} onClick={p.onRedo}>
-              <Redo2 size={14} />
+          <Tip label="Redo · Ctrl Shift Z">
+            <button className="cc-icon-btn" disabled={!p.canRedo} onClick={p.onRedo} aria-label="Redo">
+              <Redo2 size={16} strokeWidth={1.5} />
             </button>
           </Tip>
         </div>
@@ -127,10 +118,11 @@ export default function TopBar(p: {
 
       <div className="flex items-center justify-center">
         <input
-          className="w-[220px] rounded-lg border border-transparent bg-shell/55 px-3 py-1 text-center text-[12px] font-medium text-mist-100 outline-none transition-colors hover:border-line focus:border-accent focus:bg-shell"
+          className="h-8 w-60 rounded-lg border border-transparent bg-shell/80 px-3 text-center text-[13px] font-medium text-mist-100 outline-none transition-colors hover:border-line focus:border-accent focus:bg-shell"
           value={draft}
           spellCheck={false}
-          title="Click to rename project"
+          aria-label="Project name"
+          title="Rename project"
           onFocus={() => (focused.current = true)}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
@@ -145,29 +137,33 @@ export default function TopBar(p: {
       </div>
 
       <div className="flex items-center justify-end gap-2">
+        <button
+          className="flex h-8 items-center gap-2 rounded-lg px-2 text-[12px] text-mist-300 transition-colors hover:bg-hover hover:text-mist-100"
+          onClick={p.onSettings}
+          title="FFmpeg engine settings"
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${pill?.ok ? 'bg-ok' : pill ? 'bg-danger' : 'bg-mist-500'}`} />
+          <span className="font-mono tnum">
+            {pill ? (pill.ok ? 'FFmpeg' : 'Missing') : 'Checking'}
+          </span>
+        </button>
+
         <div className="cc-tool-group">
           <Tip label="Keyboard shortcuts · ?">
-            <button className="cc-icon-btn" onClick={p.onShortcuts}>
-              <Keyboard size={14} />
+            <button className="cc-icon-btn" onClick={p.onShortcuts} aria-label="Keyboard shortcuts">
+              <Keyboard size={16} strokeWidth={1.5} />
             </button>
           </Tip>
           <Tip label="Settings">
-            <button className="cc-icon-btn" onClick={p.onSettings}>
-              <Settings size={14} />
+            <button className="cc-icon-btn" onClick={p.onSettings} aria-label="Settings">
+              <Settings size={16} strokeWidth={1.5} />
             </button>
           </Tip>
         </div>
-        <button
-          className={`cc-pill flex items-center gap-1.5 ${pillTone}`}
-          onClick={p.onSettings}
-          title="FFmpeg status & settings"
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${pill?.ok ? 'bg-ok shadow-[0_0_6px_#34d399]' : 'bg-danger'}`} />
-          {pill ? (pill.ok ? 'FFmpeg Ready' : 'FFmpeg Missing') : 'Checking…'}
-        </button>
-        <button className="cc-btn cc-btn-primary h-7 px-3.5 text-[12px]" onClick={p.onExport}>
-          <Download size={14} />
-          Export
+
+        <button className="cc-btn cc-btn-primary h-8 px-4" onClick={p.onExport}>
+          <Download size={16} strokeWidth={1.5} />
+          <span>Export</span>
         </button>
       </div>
     </header>
