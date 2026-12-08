@@ -58,8 +58,8 @@ export default function App(): React.ReactNode {
   const [, setExportPhase] = useState<ExportPhase>('idle')
 
   // layout sizes
-  const [leftW, setLeftW] = useState(280)
-  const [rightW, setRightW] = useState(280)
+  const [leftW, setLeftW] = useState(304)
+  const [rightW, setRightW] = useState(288)
   const [workspacePct, setWorkspacePct] = useState(56)
   const [drag, setDrag] = useState<null | 'left' | 'right' | 'v'>(null)
 

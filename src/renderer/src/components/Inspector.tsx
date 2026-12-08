@@ -61,7 +61,7 @@ function ProjectSettings(): React.ReactNode {
   const r = RATIOS.find((x) => x.id === project.ratio) ?? RATIOS[0]
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <Field label="Project name">
         <input
           className="cc-field h-8"
