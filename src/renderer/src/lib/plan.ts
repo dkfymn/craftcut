@@ -17,6 +17,9 @@ export interface PlanInput {
   laneFlags?: LaneFlagMap
   muted: boolean
   crf: number
+  /** Optional partial export range (CapCut In/Out markers, ms). */
+  rangeStartMs?: number | null
+  rangeEndMs?: number | null
 }
 
 export interface TextRasterSpec {
@@ -111,7 +114,38 @@ function isLaneMuted(c: Clip, input: PlanInput): boolean {
  */
 export function buildPlan(input: PlanInput, deps: PlanDeps = {}): ExportPlan {
   const r = ratioOf(input.ratio)
-  const sorted = [...input.clips].sort((a, b) => {
+  const hasRange =
+    input.rangeStartMs != null &&
+    input.rangeEndMs != null &&
+    Number.isFinite(input.rangeStartMs) &&
+    Number.isFinite(input.rangeEndMs) &&
+    input.rangeEndMs > input.rangeStartMs
+  const rangeStart = hasRange ? Math.max(0, Math.round(input.rangeStartMs!)) : 0
+  const rangeEnd = hasRange ? Math.round(input.rangeEndMs!) : Infinity
+
+  const clipped: Clip[] = []
+  for (const c of input.clips) {
+    if (!hasRange) {
+      clipped.push(c)
+      continue
+    }
+    const cEnd = clipEndMs(c)
+    if (cEnd <= rangeStart || c.startMs >= rangeEnd) continue
+    const visStart = Math.max(c.startMs, rangeStart)
+    const visEnd = Math.min(cEnd, rangeEnd)
+    const cutHeadMs = visStart - c.startMs
+    const newDur = Math.max(40, visEnd - visStart)
+    const newTrimStart = c.trimStartMs + cutHeadMs * c.speed
+    clipped.push({
+      ...c,
+      startMs: visStart - rangeStart,
+      durationMs: newDur,
+      trimStartMs: newTrimStart,
+      trimEndMs: newTrimStart + newDur * c.speed
+    })
+  }
+
+  const sorted = [...clipped].sort((a, b) => {
     const la = a.layer ?? 0
     const lb = b.layer ?? 0
     if (la !== lb) return la - lb
@@ -182,7 +216,7 @@ export function buildPlan(input: PlanInput, deps: PlanDeps = {}): ExportPlan {
     }
   }
 
-  const length = sorted.reduce((mx, c) => Math.max(mx, clipEndMs(c)), 0)
+  const length = hasRange ? rangeEnd - rangeStart : sorted.reduce((mx, c) => Math.max(mx, clipEndMs(c)), 0)
 
   return {
     output: input.output,

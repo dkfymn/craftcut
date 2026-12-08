@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ChevronDown,
   Download,
-  FilePlus2,
-  FolderOpen,
   Keyboard,
   Menu as MenuIcon,
   Redo2,
@@ -67,120 +65,109 @@ export default function TopBar(p: {
       : 'text-danger'
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
-      <div className="flex items-center gap-2 pr-1">
-        <Logo />
-        <span className="text-[13px] font-bold tracking-wide text-mist-100">CraftCut</span>
+    <header className="relative grid h-[44px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-line bg-panel/95 px-3 shadow-[0_1px_0_rgba(255,255,255,0.03)]">
+      <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 pr-1">
+          <Logo />
+          <span className="text-[13px] font-bold tracking-tight text-mist-100">CraftCut</span>
+        </div>
+
+        <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+          <button className="cc-btn h-7 gap-1 px-2 text-[11.5px]" onClick={() => setMenuOpen((v) => !v)}>
+            <MenuIcon size={13} />
+            <span>Menu</span>
+            <ChevronDown size={11} className="opacity-70" />
+          </button>
+          {menuOpen ? (
+            <div className="cc-panel absolute left-0 top-9 z-50 min-w-[200px] rounded-xl py-1.5 shadow-2xl">
+              {[
+                { label: 'New Project', hint: 'Ctrl+N', run: p.onNew },
+                { label: 'Open Project…', hint: 'Ctrl+O', run: p.onOpen },
+                { label: 'Save Project', hint: 'Ctrl+S', run: p.onSave },
+                { label: 'Export MP4…', hint: 'Ctrl+E', run: p.onExport },
+                { label: 'Settings…', hint: '', run: p.onSettings }
+              ].map((item) => (
+                <button
+                  key={item.label}
+                  className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[11.5px] text-mist-100 transition-colors hover:bg-hover"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    item.run()
+                  }}
+                >
+                  <span>{item.label}</span>
+                  <span className="tnum text-[10px] text-mist-500">{item.hint}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="cc-tool-group">
+          <Tip label="Save project · Ctrl+S">
+            <button className="cc-icon-btn relative" onClick={p.onSave}>
+              <Save size={14} />
+              {p.dirty ? (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent-2 shadow-[0_0_6px_#2be4f0]" />
+              ) : null}
+            </button>
+          </Tip>
+          <Tip label="Undo · Ctrl+Z">
+            <button className="cc-icon-btn" disabled={!p.canUndo} onClick={p.onUndo}>
+              <Undo2 size={14} />
+            </button>
+          </Tip>
+          <Tip label="Redo · Ctrl+Shift+Z">
+            <button className="cc-icon-btn" disabled={!p.canRedo} onClick={p.onRedo}>
+              <Redo2 size={14} />
+            </button>
+          </Tip>
+        </div>
       </div>
 
-      <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
-        <button className="cc-icon-btn w-auto gap-1 px-2" onClick={() => setMenuOpen((v) => !v)}>
-          <MenuIcon size={15} />
-          <ChevronDown size={12} className="opacity-70" />
-        </button>
-        {menuOpen ? (
-          <div className="cc-panel absolute left-0 top-9 z-50 min-w-[190px] rounded-lg py-1 shadow-2xl">
-            {[
-              { label: 'New Project', hint: 'Ctrl+N', run: p.onNew },
-              { label: 'Open Project…', hint: 'Ctrl+O', run: p.onOpen },
-              { label: 'Save Project', hint: 'Ctrl+S', run: p.onSave },
-              { label: 'Settings…', hint: '', run: p.onSettings }
-            ].map((item) => (
-              <button
-                key={item.label}
-                className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[11.5px] text-mist-100 hover:bg-hover"
-                onClick={() => {
-                  setMenuOpen(false)
-                  item.run()
-                }}
-              >
-                <span>{item.label}</span>
-                <span className="tnum text-[10px] text-mist-500">{item.hint}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
+      <div className="flex items-center justify-center">
+        <input
+          className="w-[220px] rounded-lg border border-transparent bg-shell/55 px-3 py-1 text-center text-[12px] font-medium text-mist-100 outline-none transition-colors hover:border-line focus:border-accent focus:bg-shell"
+          value={draft}
+          spellCheck={false}
+          title="Click to rename project"
+          onFocus={() => (focused.current = true)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            focused.current = false
+            if (draft.trim() && draft !== p.name) p.onRename(draft.trim())
+            else setDraft(p.name)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+          }}
+        />
       </div>
 
-      <div className="mx-1 h-5 w-px bg-line" />
-
-      <div className="flex items-center gap-1">
-        <Tip label="New project · Ctrl+N">
-          <button className="cc-icon-btn" onClick={p.onNew}>
-            <FilePlus2 size={16} />
-          </button>
-        </Tip>
-        <Tip label="Open project · Ctrl+O">
-          <button className="cc-icon-btn" onClick={p.onOpen}>
-            <FolderOpen size={16} />
-          </button>
-        </Tip>
-        <Tip label="Save project · Ctrl+S">
-          <button className="cc-icon-btn relative" onClick={p.onSave}>
-            <Save size={16} />
-            {p.dirty ? (
-              <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent-2" />
-            ) : null}
-          </button>
-        </Tip>
-      </div>
-
-      <div className="mx-1 h-5 w-px bg-line" />
-
-      <div className="flex items-center gap-1">
-        <Tip label="Undo · Ctrl+Z">
-          <button className="cc-icon-btn" disabled={!p.canUndo} onClick={p.onUndo}>
-            <Undo2 size={16} />
-          </button>
-        </Tip>
-        <Tip label="Redo · Ctrl+Shift+Z">
-          <button className="cc-icon-btn" disabled={!p.canRedo} onClick={p.onRedo}>
-            <Redo2 size={16} />
-          </button>
-        </Tip>
-      </div>
-
-      <div className="mx-1 h-5 w-px bg-line" />
-
-      <input
-        className="min-w-0 max-w-[280px] flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-[12.5px] text-mist-100 outline-none hover:border-line focus:border-accent"
-        value={draft}
-        spellCheck={false}
-        onFocus={() => (focused.current = true)}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          focused.current = false
-          if (draft.trim() && draft !== p.name) p.onRename(draft.trim())
-          else setDraft(p.name)
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-        }}
-      />
-
-      <div className="ml-auto flex items-center gap-2">
-        <Tip label="Keyboard shortcuts · ?">
-          <button className="cc-icon-btn" onClick={p.onShortcuts}>
-            <Keyboard size={16} />
-          </button>
-        </Tip>
+      <div className="flex items-center justify-end gap-2">
+        <div className="cc-tool-group">
+          <Tip label="Keyboard shortcuts · ?">
+            <button className="cc-icon-btn" onClick={p.onShortcuts}>
+              <Keyboard size={14} />
+            </button>
+          </Tip>
+          <Tip label="Settings">
+            <button className="cc-icon-btn" onClick={p.onSettings}>
+              <Settings size={14} />
+            </button>
+          </Tip>
+        </div>
         <button
           className={`cc-pill flex items-center gap-1.5 ${pillTone}`}
           onClick={p.onSettings}
-          title="FFmpeg settings"
+          title="FFmpeg status & settings"
         >
-          <span className={`h-1.5 w-1.5 rounded-full ${pill?.ok ? 'bg-ok' : 'bg-danger'}`} />
+          <span className={`h-1.5 w-1.5 rounded-full ${pill?.ok ? 'bg-ok shadow-[0_0_6px_#34d399]' : 'bg-danger'}`} />
           {pill ? (pill.ok ? 'FFmpeg Ready' : 'FFmpeg Missing') : 'Checking…'}
         </button>
-        <Tip label="Settings">
-          <button className="cc-icon-btn" onClick={p.onSettings}>
-            <Settings size={16} />
-          </button>
-        </Tip>
-        <button className="cc-btn cc-btn-primary" onClick={p.onExport}>
-          <Download size={15} />
-          Export MP4
-          <ChevronDown size={13} className="opacity-70" />
+        <button className="cc-btn cc-btn-primary h-7 px-3.5 text-[12px]" onClick={p.onExport}>
+          <Download size={14} />
+          Export
         </button>
       </div>
     </header>

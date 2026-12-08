@@ -23,7 +23,11 @@ import {
   ZoomIn,
   ZoomOut,
   ArrowLeftToLine,
-  ArrowRightToLine
+  ArrowRightToLine,
+  Snowflake,
+  Unlink,
+  Upload,
+  X
 } from 'lucide-react'
 import {
   useStudio,
@@ -38,7 +42,7 @@ import { timecode } from '../lib/format'
 import { fitRect, snapCandidates, snapMs, trimLeft, trimRight } from '../lib/edit'
 import { filmstripFrames } from '../lib/filmstrip'
 import { assignLayer, deriveLanes, maxVisualLayer, minAudioLayer, type LaneDescriptor } from '../lib/layers'
-import { importFiles, insertMediaAt } from '../lib/import'
+import { freezeFrameAtPlayhead, importFiles, insertMediaAt } from '../lib/import'
 import { textPreset } from '../lib/presets'
 import { Tip } from './ui'
 import { cn } from '../lib/utils'
@@ -111,6 +115,12 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
   const cutClip = useStudio((s) => s.cutClip)
   const pasteClip = useStudio((s) => s.pasteClip)
   const clipboard = useStudio((s) => s.clipboard)
+  const detachAudio = useStudio((s) => s.detachAudio)
+  const rangeInMs = useStudio((s) => s.rangeInMs)
+  const rangeOutMs = useStudio((s) => s.rangeOutMs)
+  const setRangeIn = useStudio((s) => s.setRangeIn)
+  const setRangeOut = useStudio((s) => s.setRangeOut)
+  const clearRange = useStudio((s) => s.clearRange)
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
@@ -427,112 +437,184 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
   const tickCount = Math.ceil(laneWidth / (stepSec * pps))
   const playheadX = (playheadMs / 1000) * pps
 
+  const selectedClip = clips.find((c) => c.id === selection) ?? null
+  const canDetach = selectedClip?.kind === 'video'
+  const canFreeze = selectedClip?.kind === 'video'
+  const hasRange = rangeInMs != null || rangeOutMs != null
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-shell">
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-line bg-panel px-2">
-        <Tip label="Select tool · V">
-          <button className="cc-icon-btn active">
-            <MousePointer2 size={15} />
-          </button>
-        </Tip>
-        <ToolButton icon={<Undo2 size={15} />} label="Undo · Ctrl+Z" disabled={past.length === 0} onClick={undo} />
-        <ToolButton icon={<Redo2 size={15} />} label="Redo · Ctrl+Shift+Z" disabled={future.length === 0} onClick={redo} />
-        <div className="mx-1 h-5 w-px bg-line" />
-        <ToolButton
-          icon={<Scissors size={15} />}
-          label="Split at playhead · Ctrl+B"
-          disabled={!selection}
-          onClick={() => {
-            if (selection) {
-              splitClip(selection, playheadMs)
-              onStatus(`Split at ${timecode(playheadMs)}`)
-            }
-          }}
-        />
-        <ToolButton icon={<ArrowLeftToLine size={15} />} label="Trim start to playhead" disabled={!selection} onClick={() => trimSelectedTo('left')} />
-        <ToolButton icon={<ArrowRightToLine size={15} />} label="Trim end to playhead" disabled={!selection} onClick={() => trimSelectedTo('right')} />
-        <ToolButton icon={<Trash2 size={15} />} label="Delete clip · Del" disabled={!selection} onClick={() => deleteSelected()} />
-        <div className="mx-1 h-5 w-px bg-line" />
-        <ToolButton
-          icon={<Copy size={15} />}
-          label="Copy clip · Ctrl+C"
-          disabled={!selection}
-          onClick={() => {
-            if (selection && copyClip(selection)) onStatus('Copied clip')
-          }}
-        />
-        <ToolButton
-          icon={<ScissorsLineDashed size={15} />}
-          label="Cut clip · Ctrl+X"
-          disabled={!selection}
-          onClick={() => {
-            if (selection && cutClip(selection)) onStatus('Cut clip')
-          }}
-        />
-        <ToolButton
-          icon={<ClipboardPaste size={15} />}
-          label="Paste at playhead · Ctrl+V"
-          disabled={!clipboard}
-          onClick={() => {
-            const pasted = pasteClip(playheadMs)
-            if (pasted) onStatus('Pasted clip')
-          }}
-        />
-        <ToolButton
-          icon={<Copy size={15} />}
-          label="Duplicate clip · Ctrl+D"
-          disabled={!selection}
-          onClick={() => {
-            if (selection) {
-              duplicate(selection)
-              onStatus('Clip duplicated')
-            }
-          }}
-        />
-        <div className="mx-1 h-5 w-px bg-line" />
-        <ToolButton
-          icon={<Type size={15} />}
-          label="Add text · T"
-          onClick={() => {
-            addTextPreset('default', playheadMs)
-            onStatus('Text clip added')
-          }}
-        />
-        <ToolButton icon={<FlipHorizontal2 size={15} />} label="Mirror selected clip" disabled={!selection} onClick={() => flipSelected()} />
-        <ToolButton icon={<RotateCw size={15} />} label="Rotate selected clip 90°" disabled={!selection} onClick={() => rotateSelected()} />
+      <div className="flex h-[42px] shrink-0 items-center gap-1.5 border-b border-line bg-panel/95 px-2.5">
+        <div className="cc-tool-group">
+          <Tip label="Select tool · V">
+            <button className="cc-icon-btn active">
+              <MousePointer2 size={14} />
+            </button>
+          </Tip>
+          <ToolButton icon={<Undo2 size={14} />} label="Undo · Ctrl+Z" disabled={past.length === 0} onClick={undo} />
+          <ToolButton icon={<Redo2 size={14} />} label="Redo · Ctrl+Shift+Z" disabled={future.length === 0} onClick={redo} />
+        </div>
 
-        <div className="ml-auto flex items-center gap-1">
-          <Tip label="Snap / Magnet">
-            <button className={cn('cc-icon-btn', snap && 'active')} onClick={toggleSnap}>
-              <Magnet size={15} />
-            </button>
-          </Tip>
-          <Tip label="Auto-ripple after moves">
-            <button className={cn('cc-icon-btn', autoRipple && 'active')} onClick={toggleRipple}>
-              <Waves size={15} />
-            </button>
-          </Tip>
-          <Tip label="Fit timeline to view">
-            <button className="cc-icon-btn" onClick={fitToView}>
-              <Maximize size={15} />
-            </button>
-          </Tip>
-          <div className="mx-1 h-5 w-px bg-line" />
-          <button className="cc-icon-btn" onClick={() => zoomBy(1 / 1.3)} title="Zoom out">
-            <ZoomOut size={15} />
-          </button>
-          <input
-            type="range"
-            className="w-[110px]"
-            min={8}
-            max={400}
-            step={1}
-            value={Math.round(pps)}
-            onChange={(e) => setZoom(Number(e.target.value))}
+        <div className="cc-tool-group">
+          <ToolButton
+            icon={<Scissors size={14} />}
+            label="Split at playhead · Ctrl+B"
+            disabled={!selection}
+            onClick={() => {
+              if (selection) {
+                splitClip(selection, playheadMs)
+                onStatus(`Split at ${timecode(playheadMs)}`)
+              }
+            }}
           />
-          <button className="cc-icon-btn" onClick={() => zoomBy(1.3)} title="Zoom in">
-            <ZoomIn size={15} />
-          </button>
+          <ToolButton icon={<ArrowLeftToLine size={14} />} label="Trim start to playhead" disabled={!selection} onClick={() => trimSelectedTo('left')} />
+          <ToolButton icon={<ArrowRightToLine size={14} />} label="Trim end to playhead" disabled={!selection} onClick={() => trimSelectedTo('right')} />
+          <ToolButton icon={<Trash2 size={14} />} label="Delete clip · Del" disabled={!selection} onClick={() => deleteSelected()} />
+        </div>
+
+        <div className="cc-tool-group">
+          <ToolButton
+            icon={<Copy size={14} />}
+            label="Copy clip · Ctrl+C"
+            disabled={!selection}
+            onClick={() => {
+              if (selection && copyClip(selection)) onStatus('Copied clip')
+            }}
+          />
+          <ToolButton
+            icon={<ScissorsLineDashed size={14} />}
+            label="Cut clip · Ctrl+X"
+            disabled={!selection}
+            onClick={() => {
+              if (selection && cutClip(selection)) onStatus('Cut clip')
+            }}
+          />
+          <ToolButton
+            icon={<ClipboardPaste size={14} />}
+            label="Paste at playhead · Ctrl+V"
+            disabled={!clipboard}
+            onClick={() => {
+              const pasted = pasteClip(playheadMs)
+              if (pasted) onStatus('Pasted clip')
+            }}
+          />
+          <ToolButton
+            icon={<Copy size={14} />}
+            label="Duplicate clip · Ctrl+D"
+            disabled={!selection}
+            onClick={() => {
+              if (selection) {
+                duplicate(selection)
+                onStatus('Clip duplicated')
+              }
+            }}
+          />
+        </div>
+
+        <div className="cc-tool-group">
+          <ToolButton
+            icon={<Type size={14} />}
+            label="Add text · T"
+            onClick={() => {
+              addTextPreset('default', playheadMs)
+              onStatus('Text clip added')
+            }}
+          />
+          <ToolButton
+            icon={<Unlink size={14} />}
+            label="Detach audio to separate track"
+            disabled={!canDetach}
+            onClick={() => {
+              if (!selection) return
+              if (detachAudio(selection)) onStatus('Audio detached to separate lane')
+              else onStatus('Clip has no audio stream to detach')
+            }}
+          />
+          <ToolButton
+            icon={<Snowflake size={14} />}
+            label="Freeze frame at playhead"
+            disabled={!canFreeze}
+            onClick={() => {
+              if (selection) void freezeFrameAtPlayhead(selection, playheadMs, onStatus)
+            }}
+          />
+          <ToolButton icon={<FlipHorizontal2 size={14} />} label="Mirror selected clip" disabled={!selection} onClick={() => flipSelected()} />
+          <ToolButton icon={<RotateCw size={14} />} label="Rotate selected clip 90°" disabled={!selection} onClick={() => rotateSelected()} />
+        </div>
+
+        <div className="cc-tool-group">
+          <Tip label="Mark export In point · I">
+            <button
+              className={cn('cc-icon-btn w-auto px-1.5 text-[10.5px] font-semibold', rangeInMs != null && 'active')}
+              onClick={() => {
+                setRangeIn(playheadMs)
+                onStatus(`In point set at ${timecode(playheadMs)}`)
+              }}
+            >
+              [I
+            </button>
+          </Tip>
+          <Tip label="Mark export Out point · O">
+            <button
+              className={cn('cc-icon-btn w-auto px-1.5 text-[10.5px] font-semibold', rangeOutMs != null && 'active')}
+              onClick={() => {
+                setRangeOut(playheadMs)
+                onStatus(`Out point set at ${timecode(playheadMs)}`)
+              }}
+            >
+              O]
+            </button>
+          </Tip>
+          {hasRange ? (
+            <Tip label="Clear In/Out range · Shift+X">
+              <button
+                className="cc-icon-btn text-warn"
+                onClick={() => {
+                  clearRange()
+                  onStatus('Cleared In/Out export range')
+                }}
+              >
+                <X size={13} />
+              </button>
+            </Tip>
+          ) : null}
+        </div>
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <div className="cc-tool-group">
+            <Tip label="Snap / Magnet">
+              <button className={cn('cc-icon-btn', snap && 'active')} onClick={toggleSnap}>
+                <Magnet size={14} />
+              </button>
+            </Tip>
+            <Tip label="Auto-ripple after moves">
+              <button className={cn('cc-icon-btn', autoRipple && 'active')} onClick={toggleRipple}>
+                <Waves size={14} />
+              </button>
+            </Tip>
+            <Tip label="Fit timeline to view">
+              <button className="cc-icon-btn" onClick={fitToView}>
+                <Maximize size={14} />
+              </button>
+            </Tip>
+          </div>
+          <div className="flex items-center gap-1">
+            <button className="cc-icon-btn" onClick={() => zoomBy(1 / 1.3)} title="Zoom out">
+              <ZoomOut size={14} />
+            </button>
+            <input
+              type="range"
+              className="w-[100px]"
+              min={8}
+              max={400}
+              step={1}
+              value={Math.round(pps)}
+              onChange={(e) => setZoom(Number(e.target.value))}
+            />
+            <button className="cc-icon-btn" onClick={() => zoomBy(1.3)} title="Zoom in">
+              <ZoomIn size={14} />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -671,6 +753,29 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
                   </div>
                 )
               })}
+              {rangeInMs != null && rangeOutMs != null && rangeOutMs > rangeInMs ? (
+                <div
+                  className="pointer-events-none absolute inset-y-0 border-x-2 border-accent-2 bg-accent/20"
+                  style={{
+                    left: (rangeInMs / 1000) * pps,
+                    width: Math.max(4, ((rangeOutMs - rangeInMs) / 1000) * pps)
+                  }}
+                >
+                  <span className="absolute left-1 bottom-0.5 text-[8.5px] font-semibold uppercase tracking-wide text-accent-2">
+                    In → Out
+                  </span>
+                </div>
+              ) : rangeInMs != null ? (
+                <div
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent-2"
+                  style={{ left: (rangeInMs / 1000) * pps }}
+                />
+              ) : rangeOutMs != null ? (
+                <div
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent-2"
+                  style={{ left: (rangeOutMs / 1000) * pps }}
+                />
+              ) : null}
             </div>
 
             {rows.map((row) => (
@@ -761,6 +866,18 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
               </div>
             ) : null}
 
+            {clips.length === 0 && !externalDragging ? (
+              <div className="pointer-events-none absolute inset-x-0 flex items-center justify-center py-6" style={{ top: RULER_H + 80 }}>
+                <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-dashed border-line-strong bg-panel/70 px-4 py-2.5 text-[11.5px] text-mist-300 backdrop-blur-sm">
+                  <span>Drop video, photo or audio onto the timeline, or</span>
+                  <button className="cc-btn cc-btn-primary h-7 px-2.5 text-[11px]" onClick={onImport}>
+                    <Upload size={12} />
+                    Import Media
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {guideMs != null ? (
               <div className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-accent-2/80" style={{ left: (guideMs / 1000) * pps }} />
             ) : null}
@@ -786,6 +903,7 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
         <TimelineMenu
           state={menu}
           hasClipboard={!!clipboard}
+          isVideo={clips.find((c) => c.id === menu.clipId)?.kind === 'video'}
           onClose={() => setMenu(null)}
           onAction={(action) => {
             const id = menu.clipId
@@ -804,6 +922,11 @@ export default function Timeline({ onStatus, onImport, playing, onSetPlaying }: 
             } else if (action === 'split') {
               splitClip(id, playheadMs)
               onStatus(`Split at ${timecode(playheadMs)}`)
+            } else if (action === 'detach') {
+              if (detachAudio(id)) onStatus('Audio detached to separate lane')
+              else onStatus('Clip has no audio stream to detach')
+            } else if (action === 'freeze') {
+              void freezeFrameAtPlayhead(id, playheadMs, onStatus)
             } else if (action === 'delete') {
               deleteSelected()
             }
@@ -907,20 +1030,29 @@ function rowHeight(rows: Array<LaneDescriptor & { height: number }>, kind: LaneK
 function TimelineMenu({
   state,
   hasClipboard,
+  isVideo,
   onClose,
   onAction
 }: {
   state: MenuState
   hasClipboard: boolean
+  isVideo: boolean
   onClose: () => void
-  onAction: (action: 'copy' | 'cut' | 'paste' | 'duplicate' | 'split' | 'delete') => void
+  onAction: (action: 'copy' | 'cut' | 'paste' | 'duplicate' | 'split' | 'detach' | 'freeze' | 'delete') => void
 }): React.ReactNode {
-  const items: Array<{ id: 'copy' | 'cut' | 'paste' | 'duplicate' | 'split' | 'delete'; label: string; hint: string; disabled?: boolean }> = [
+  const items: Array<{
+    id: 'copy' | 'cut' | 'paste' | 'duplicate' | 'split' | 'detach' | 'freeze' | 'delete'
+    label: string
+    hint: string
+    disabled?: boolean
+  }> = [
     { id: 'copy', label: 'Copy', hint: 'Ctrl+C' },
     { id: 'cut', label: 'Cut', hint: 'Ctrl+X' },
     { id: 'paste', label: 'Paste at Playhead', hint: 'Ctrl+V', disabled: !hasClipboard },
     { id: 'duplicate', label: 'Duplicate', hint: 'Ctrl+D' },
     { id: 'split', label: 'Split at Playhead', hint: 'Ctrl+B' },
+    { id: 'detach', label: 'Detach Audio', hint: '', disabled: !isVideo },
+    { id: 'freeze', label: 'Freeze Frame at Playhead', hint: '', disabled: !isVideo },
     { id: 'delete', label: 'Delete', hint: 'Del' }
   ]
   return (

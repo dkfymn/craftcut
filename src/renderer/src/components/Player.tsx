@@ -3,16 +3,22 @@ import type { MutableRefObject } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
+  Columns2,
+  Film,
   Grid3x3,
+  Loader2,
   Maximize2,
   Pause,
   Play,
   SkipBack,
   SkipForward,
+  Type,
+  Upload,
   Volume2,
   VolumeX
 } from 'lucide-react'
 import { useStudio, durationMs, applyHoverPreview, type HoverPreview, type MediaItem } from '../store'
+import { ensureProxyForMedia } from '../lib/import'
 import { clipBaseRect, drawFrame, frameOf } from '../lib/compose'
 import {
   activeAt,
@@ -39,6 +45,7 @@ interface Props {
   onEnded: () => void
   onVolume: (v: number) => void
   onToggleMute: () => void
+  onImport?: () => void
   canvasRef: MutableRefObject<HTMLCanvasElement | null>
 }
 
@@ -80,6 +87,7 @@ export default function Player({
   onEnded,
   onVolume,
   onToggleMute,
+  onImport,
   canvasRef
 }: Props): React.ReactNode {
   const mediaItems = useStudio((s) => s.media)
@@ -87,11 +95,15 @@ export default function Player({
   const ratio = useStudio((s) => s.project.ratio)
   const fps = useStudio((s) => s.project.fps)
   const backgroundColor = useStudio((s) => s.project.backgroundColor)
+  const backgroundMode = useStudio((s) => s.project.backgroundMode ?? 'solid')
   const trackFlags = useStudio((s) => s.trackFlags)
   const laneFlags = useStudio((s) => s.laneFlags)
   const hover = useStudio((s) => s.hoverPreview)
   const gridMode = useStudio((s) => s.gridMode)
   const cycleGridMode = useStudio((s) => s.cycleGridMode)
+  const compareOriginal = useStudio((s) => s.compareOriginal)
+  const toggleCompareOriginal = useStudio((s) => s.toggleCompareOriginal)
+  const addTextPreset = useStudio((s) => s.addTextPreset)
   const uniformScale = useStudio((s) => s.uniformScale)
   const playheadMs = useStudio((s) => s.playheadMs)
   const selection = useStudio((s) => s.selection)
@@ -168,13 +180,46 @@ export default function Player({
           im.src = window.craftcut.fileUrl(m.file)
           imgs.set(m.id, im)
         }
-      } else if (!vids.has(m.id)) {
-        const v = document.createElement('video')
-        v.preload = 'auto'
-        v.playsInline = true
-        v.src = window.craftcut.fileUrl(m.file)
-        v.load()
-        vids.set(m.id, v)
+      } else {
+        const effectiveFile = m.previewFile || m.file
+        const existing = vids.get(m.id)
+        if (!existing) {
+          const v = document.createElement('video')
+          v.preload = 'auto'
+          v.playsInline = true
+          v.dataset.srcFile = effectiveFile
+          v.onerror = () => {
+            // Stock Linux Electron lacks proprietary H.264/HEVC decoders
+            // (`Unsupported pixel format: -1`). Automatically generate a fast
+            // `.webm` preview proxy and hot-swap once ready.
+            const cur = useStudio.getState().media.find((x) => x.id === m.id)
+            if (cur && cur.kind === 'video' && !cur.previewFile && cur.proxyStatus !== 'generating' && cur.proxyStatus !== 'failed') {
+              void ensureProxyForMedia(cur.id)
+            }
+          }
+          // Skip probing raw source if a proxy is already actively transcoding,
+          // so Chromium doesn't spam `Unsupported pixel format: -1` while waiting.
+          if (!(m.kind === 'video' && m.proxyStatus === 'generating' && !m.previewFile)) {
+            v.src = window.craftcut.fileUrl(effectiveFile)
+            v.load()
+          }
+          vids.set(m.id, v)
+        } else if (existing.dataset.srcFile !== effectiveFile && !(m.kind === 'video' && m.proxyStatus === 'generating' && !m.previewFile)) {
+          const prevTime = Number.isFinite(existing.currentTime) ? existing.currentTime : 0
+          existing.pause()
+          existing.dataset.srcFile = effectiveFile
+          existing.src = window.craftcut.fileUrl(effectiveFile)
+          existing.onloadedmetadata = () => {
+            try {
+              if (prevTime > 0 && Number.isFinite(existing.duration)) {
+                existing.currentTime = Math.min(prevTime, Math.max(0, existing.duration - 0.05))
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          existing.load()
+        }
       }
     }
   }, [mediaItems])
@@ -279,6 +324,8 @@ export default function Player({
           trackFlags,
           laneVisible,
           backgroundColor,
+          backgroundMode,
+          compareOriginal,
           hover
         })
         drawSelection(ctx, clips, selection, mediaItems, videos.current, images.current, W, H, t, hover)
@@ -300,7 +347,7 @@ export default function Player({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [clips, mediaItems, ratio, total, canvasRef, selection, trackFlags, laneFlags, backgroundColor, muted, volume, hover])
+  }, [clips, mediaItems, ratio, total, canvasRef, selection, trackFlags, laneFlags, backgroundColor, backgroundMode, compareOriginal, muted, volume, hover])
 
   useEffect(() => {
     const vids = videos.current
@@ -572,26 +619,44 @@ export default function Player({
   })()
 
   const r = ratioOf(ratio)
+  const activeVisuals = activeAt(clips, playheadMs).filter((c) => c.track !== 'audio')
+  const optimizingActive = activeVisuals.some((c) => {
+    const m = c.mediaId ? mediaItems.find((x) => x.id === c.mediaId) : undefined
+    return m?.proxyStatus === 'generating'
+  })
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-panel px-3">
-        <span className="cc-label">Player</span>
-        <span className="tnum flex items-center gap-2 text-[10.5px] text-mist-500">
-          <span>
-            {r.short} · {r.width}×{r.height}
+    <div className="flex h-full min-h-0 flex-col bg-shell">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-panel/90 px-3 backdrop-blur-sm">
+        <div className="flex items-center gap-2">
+          <span className="cc-label">Player</span>
+          {compareOriginal ? (
+            <span className="rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-warn">
+              Original
+            </span>
+          ) : null}
+          {optimizingActive ? (
+            <span className="flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] text-accent-2">
+              <Loader2 size={10} className="animate-spin" />
+              Optimizing preview…
+            </span>
+          ) : null}
+        </div>
+        <span className="tnum flex items-center gap-2 text-[10.5px] text-mist-300">
+          <span className="rounded-md bg-elev/80 px-2 py-0.5 text-mist-300">
+            {r.short} · {r.width}×{r.height} · {fps}fps
           </span>
-          <span className="rounded bg-elev px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-mist-300">
+          <span className="rounded-md border border-line bg-elev/70 px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide text-mist-300">
             {gridMode === 'off' ? 'No grid' : gridMode === 'thirds' ? 'Thirds' : 'Safe area'}
           </span>
         </span>
       </div>
 
-      <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#0C0E12] p-4">
-        <div className="relative shadow-[0_8px_40px_rgba(0,0,0,0.55)]" style={{ lineHeight: 0 }}>
+      <div ref={wrapRef} className="cc-stage relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-5">
+        <div className="relative shadow-[0_18px_50px_rgba(0,0,0,0.72),0_0_0_1px_rgba(255,255,255,0.06)]" style={{ lineHeight: 0 }}>
           <canvas
             ref={canvasRef}
-            className="block cursor-crosshair rounded-[3px] border border-[rgba(255,255,255,0.18)] shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
+            className="block cursor-crosshair rounded-[4px] border border-[rgba(255,255,255,0.15)] bg-black"
             style={canvasStyle}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
@@ -601,19 +666,46 @@ export default function Player({
           <GridOverlay mode={gridMode} />
           {guides.length > 0 ? <GuideOverlay guides={guides} W={W} H={H} /> : null}
           {pill ? (
-            <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md border border-accent/50 bg-black/80 px-2.5 py-1 text-[11px] font-medium text-accent-2 shadow-lg">
+            <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-accent/50 bg-shell/90 px-3 py-1 text-[11px] font-medium text-accent-2 shadow-xl backdrop-blur-md">
               {pill}
             </div>
           ) : null}
-          {activeAt(clips, playheadMs).filter((c) => c.track !== 'audio').length === 0 ? (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-[2px] leading-normal">
-              <div className="max-w-[70%] text-center leading-normal">
-                <div className="text-[13px] font-medium text-mist-300">Nothing at the playhead</div>
-                <div className="mt-1.5 text-[11px] text-mist-500">
+          {optimizingActive ? (
+            <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/55 backdrop-blur-[2px]">
+              <div className="flex items-center gap-2.5 rounded-xl border border-accent/30 bg-panel/95 px-4 py-2.5 text-[12px] text-mist-100 shadow-2xl">
+                <Loader2 size={16} className="animate-spin text-accent-2" />
+                <span>Preparing smooth Linux preview proxy…</span>
+              </div>
+            </div>
+          ) : null}
+          {activeVisuals.length === 0 ? (
+            <div className="absolute inset-0 grid place-items-center rounded-[4px] leading-normal">
+              <div className="flex max-w-[300px] flex-col items-center rounded-2xl border border-white/10 bg-panel/75 px-6 py-5 text-center shadow-2xl backdrop-blur-md">
+                <div className="mb-2.5 grid h-11 w-11 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent-2">
+                  <Film size={20} />
+                </div>
+                <div className="text-[13px] font-semibold text-mist-100">
+                  {total === 0 ? 'Start your edit' : 'Nothing at the playhead'}
+                </div>
+                <div className="tnum mt-1 text-[11px] text-mist-500">
                   {r.short} · {r.width}×{r.height} · {fps} fps
                 </div>
                 {total === 0 ? (
-                  <div className="mt-2 text-[11px] text-mist-500">Import media or drop a clip on the timeline to begin.</div>
+                  <div className="mt-3.5 flex items-center gap-2">
+                    {onImport ? (
+                      <button className="cc-btn cc-btn-primary px-3 py-1.5 text-[11.5px]" onClick={onImport}>
+                        <Upload size={13} />
+                        Import Media
+                      </button>
+                    ) : null}
+                    <button
+                      className="cc-btn px-3 py-1.5 text-[11.5px]"
+                      onClick={() => addTextPreset('heading')}
+                    >
+                      <Type size={13} />
+                      Add Title
+                    </button>
+                  </div>
                 ) : null}
               </div>
             </div>
@@ -621,42 +713,52 @@ export default function Player({
         </div>
       </div>
 
-      <div className="flex h-[42px] shrink-0 items-center gap-2 border-t border-line bg-panel px-3">
-        <span className="tnum w-[134px] text-[11px] text-mist-300">
-          {timecode(playheadMs, fps)} / {timecode(total, fps)}
+      <div className="flex h-[44px] shrink-0 items-center gap-2 border-t border-line bg-panel/95 px-3">
+        <span className="tnum flex w-[150px] items-center gap-1 text-[11.5px]">
+          <span className="font-semibold text-accent-2">{timecode(playheadMs, fps)}</span>
+          <span className="text-mist-500">/</span>
+          <span className="text-mist-300">{timecode(total, fps)}</span>
         </span>
-        <span className="mx-auto flex items-center gap-1">
-          <Tip label="Jump to start">
-            <button className="cc-icon-btn" onClick={() => setPlayhead(0)}>
-              <SkipBack size={16} />
+        <span className="mx-auto flex items-center gap-1 rounded-full border border-line bg-shell/70 px-1.5 py-0.5">
+          <Tip label="Jump to start · Home">
+            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(0)}>
+              <SkipBack size={14} />
             </button>
           </Tip>
           <Tip label="Previous frame · ←">
-            <button className="cc-icon-btn" onClick={() => setPlayhead(playheadMs - 1000 / fps)}>
-              <ChevronLeft size={17} />
+            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(playheadMs - 1000 / fps)}>
+              <ChevronLeft size={16} />
             </button>
           </Tip>
           <Tip label="Play / Pause · Space">
             <button
-              className="mx-1 grid h-8 w-8 place-items-center rounded-full bg-accent text-[#04222b] hover:bg-accent-2"
+              className="mx-0.5 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-gradient-to-br from-accent-2 to-accent text-[#031c24] shadow-[0_0_16px_rgba(0,200,215,0.35)] transition-transform hover:scale-105 active:scale-95"
               onClick={onTogglePlay}
             >
-              {playing ? <Pause size={16} /> : <Play size={16} className="ml-0.5" />}
+              {playing ? <Pause size={15} /> : <Play size={15} className="ml-0.5" />}
             </button>
           </Tip>
           <Tip label="Next frame · →">
-            <button className="cc-icon-btn" onClick={() => setPlayhead(playheadMs + 1000 / fps)}>
-              <ChevronRight size={17} />
+            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(playheadMs + 1000 / fps)}>
+              <ChevronRight size={16} />
             </button>
           </Tip>
-          <Tip label="Jump to end">
-            <button className="cc-icon-btn" onClick={() => setPlayhead(total)}>
-              <SkipForward size={16} />
+          <Tip label="Jump to end · End">
+            <button className="cc-icon-btn h-7 w-7 rounded-full" onClick={() => setPlayhead(total)}>
+              <SkipForward size={14} />
             </button>
           </Tip>
         </span>
 
         <div className="flex items-center justify-end gap-1.5">
+          <Tip label="Compare original (bypass filters)">
+            <button
+              className={cn('cc-icon-btn', compareOriginal && 'active')}
+              onClick={toggleCompareOriginal}
+            >
+              <Columns2 size={15} />
+            </button>
+          </Tip>
           <select
             className="cc-field w-[64px] py-1 text-[11px]"
             value={ratio}
@@ -675,7 +777,7 @@ export default function Player({
             </button>
           </Tip>
           <select
-            className="cc-field w-[68px] py-1 text-[11px]"
+            className="cc-field w-[64px] py-1 text-[11px]"
             value={zoom}
             onChange={(e) => setZoom(e.target.value as Zoom)}
             title="Preview zoom"
@@ -686,12 +788,12 @@ export default function Player({
           </select>
           <Tip label="Mute · M">
             <button className={cn('cc-icon-btn', muted && 'active')} onClick={onToggleMute}>
-              {muted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
             </button>
           </Tip>
           <input
             type="range"
-            className="w-[62px]"
+            className="w-[58px]"
             min={0}
             max={1}
             step={0.01}

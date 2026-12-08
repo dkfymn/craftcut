@@ -40,6 +40,9 @@ export default function App(): React.ReactNode {
   const copyClip = useStudio((s) => s.copyClip)
   const cutClip = useStudio((s) => s.cutClip)
   const pasteClip = useStudio((s) => s.pasteClip)
+  const setRangeIn = useStudio((s) => s.setRangeIn)
+  const setRangeOut = useStudio((s) => s.setRangeOut)
+  const clearRange = useStudio((s) => s.clearRange)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -219,6 +222,21 @@ export default function App(): React.ReactNode {
       } else if (e.key === 'End') {
         e.preventDefault()
         setPlayhead(durationMs(s.clips))
+      } else if (e.key.toLowerCase() === 'i' && !meta) {
+        e.preventDefault()
+        setRangeIn(s.playheadMs)
+        setStatus(`In point set at ${timecode(s.playheadMs, s.project.fps)}`)
+      } else if (e.key.toLowerCase() === 'o' && !meta) {
+        e.preventDefault()
+        setRangeOut(s.playheadMs)
+        setStatus(`Out point set at ${timecode(s.playheadMs, s.project.fps)}`)
+      } else if (e.shiftKey && e.key.toLowerCase() === 'x' && !meta) {
+        e.preventDefault()
+        clearRange()
+        setStatus('Cleared In/Out export range')
+      } else if (e.key === '?') {
+        e.preventDefault()
+        setShowShortcuts((v) => !v)
       } else if (e.key.toLowerCase() === 't') {
         e.preventDefault()
         addTextPreset('default')
@@ -233,7 +251,7 @@ export default function App(): React.ReactNode {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, newProject, setPlayhead, splitClip, duplicate, removeClip, addTextPreset, setZoom, copyClip, cutClip, pasteClip])
+  }, [undo, redo, newProject, setPlayhead, splitClip, duplicate, removeClip, addTextPreset, setZoom, copyClip, cutClip, pasteClip, setRangeIn, setRangeOut, clearRange])
 
   const r = ratioOf(project.ratio)
 
@@ -283,6 +301,7 @@ export default function App(): React.ReactNode {
               onEnded={() => setPlaying(false)}
               onVolume={setVolume}
               onToggleMute={() => setMuted((v) => !v)}
+              onImport={() => void openImport()}
               canvasRef={canvasRef}
             />
           </div>

@@ -28,6 +28,11 @@ export interface MediaItem {
   name: string
   kind: 'video' | 'photo' | 'audio'
   file: string
+  /** Optional cached `.webm` proxy for smooth Electron Linux preview. Export always uses `file`. */
+  previewFile?: string | null
+  proxyStatus?: 'none' | 'generating' | 'ready' | 'failed'
+  videoCodec?: string
+  pixFmt?: string
   /** Source length in seconds. */
   duration: number
   width: number
@@ -76,10 +81,11 @@ export interface Project {
   ratio: RatioId
   fps: Fps
   backgroundColor: string
+  backgroundMode?: 'solid' | 'blur'
 }
 
 export function defaultProject(): Project {
-  return { name: 'Untitled Project', ratio: '16:9', fps: 30, backgroundColor: '#000000' }
+  return { name: 'Untitled Project', ratio: '16:9', fps: 30, backgroundColor: '#000000', backgroundMode: 'solid' }
 }
 
 /** Temporary hover preview applied to one clip on the live Player canvas. */
@@ -131,6 +137,9 @@ export interface EditorState {
   leftTab: string
   gridMode: GridMode
   uniformScale: boolean
+  compareOriginal: boolean
+  rangeInMs: number | null
+  rangeOutMs: number | null
 
   // --- actions -------------------------------------------------------------
   setProject: (patch: Partial<Project>) => void
@@ -141,6 +150,10 @@ export interface EditorState {
   cycleGridMode: () => void
   setGridMode: (mode: GridMode) => void
   toggleUniformScale: () => void
+  toggleCompareOriginal: () => void
+  setRangeIn: (ms: number | null) => void
+  setRangeOut: (ms: number | null) => void
+  clearRange: () => void
   setHoverPreview: (hover: HoverPreview | null) => void
   setDragAsset: (payload: DragAssetPayload | null) => void
 
@@ -155,6 +168,7 @@ export interface EditorState {
   removeClip: (id: string) => void
   splitClip: (id: string, atMs: number) => void
   duplicate: (id: string) => void
+  detachAudio: (id: string) => Clip | null
   addTextPreset: (presetId: string, atMs?: number, preferredLayer?: number) => void
   applyTransition: (id: string, type: TransitionType, dir?: 'in' | 'out') => void
   setTransitionDuration: (id: string, dir: 'in' | 'out', ms: number) => void
@@ -255,6 +269,9 @@ export const useStudio = create<EditorState>((set, get) => ({
   leftTab: 'media',
   gridMode: 'off',
   uniformScale: true,
+  compareOriginal: false,
+  rangeInMs: null,
+  rangeOutMs: null,
 
   setProject: (patch) => set((s) => ({ ...commit(s), project: { ...s.project, ...patch } })),
   setZoom: (pps) => set({ zoom: Math.max(6, Math.min(600, Math.round(pps))) }),
@@ -267,6 +284,22 @@ export const useStudio = create<EditorState>((set, get) => ({
     })),
   setGridMode: (gridMode) => set({ gridMode }),
   toggleUniformScale: () => set((s) => ({ uniformScale: !s.uniformScale })),
+  toggleCompareOriginal: () => set((s) => ({ compareOriginal: !s.compareOriginal })),
+  setRangeIn: (ms) =>
+    set((s) => {
+      if (ms == null) return { rangeInMs: null }
+      const next = Math.max(0, Math.round(ms))
+      const out = s.rangeOutMs != null && s.rangeOutMs <= next ? null : s.rangeOutMs
+      return { rangeInMs: next, rangeOutMs: out }
+    }),
+  setRangeOut: (ms) =>
+    set((s) => {
+      if (ms == null) return { rangeOutMs: null }
+      const next = Math.max(0, Math.round(ms))
+      const inn = s.rangeInMs != null && s.rangeInMs >= next ? null : s.rangeInMs
+      return { rangeInMs: inn, rangeOutMs: next }
+    }),
+  clearRange: () => set({ rangeInMs: null, rangeOutMs: null }),
   setHoverPreview: (hoverPreview) => set({ hoverPreview }),
   setDragAsset: (dragAsset) => set({ dragAsset }),
 
@@ -351,6 +384,37 @@ export const useStudio = create<EditorState>((set, get) => ({
     const layer = assignLayer(s.clips, last, last.layer)
     res.clips[res.clips.length - 1] = { ...last, layer }
     set({ ...commit(s), clips: res.clips, selection: res.id })
+  },
+
+  detachAudio: (id) => {
+    const s = get()
+    const src = s.clips.find((c) => c.id === id)
+    if (!src || src.kind !== 'video' || !src.mediaId) return null
+    const media = s.media.find((m) => m.id === src.mediaId)
+    if (media && !media.hasAudio) return null
+    const audioDraft = createClip('audio', 'audio', {
+      id: uid('clip'),
+      mediaId: src.mediaId,
+      name: `${src.name} (Audio)`,
+      startMs: src.startMs,
+      durationMs: src.durationMs,
+      trimStartMs: src.trimStartMs,
+      trimEndMs: src.trimEndMs,
+      speed: src.speed,
+      volume: src.volume,
+      muted: false,
+      fadeInMs: src.fadeInMs,
+      fadeOutMs: src.fadeOutMs,
+      layer: -1
+    })
+    const layer = assignLayer(s.clips, audioDraft, -1)
+    const audioClip: Clip = { ...audioDraft, layer }
+    set({
+      ...commit(s),
+      clips: [...s.clips.map((c) => (c.id === id ? { ...c, muted: true } : c)), audioClip],
+      selection: audioClip.id
+    })
+    return audioClip
   },
 
   addTextPreset: (presetId, atMs, preferredLayer = 1) => {
@@ -569,7 +633,7 @@ export const useStudio = create<EditorState>((set, get) => ({
         project: s.project,
         trackFlags: s.trackFlags,
         laneFlags: s.laneFlags,
-        media: s.media.map((m) => ({ ...m, peaks: undefined })),
+        media: s.media.map((m) => ({ ...m, peaks: undefined, previewFile: undefined, proxyStatus: undefined })),
         clips: s.clips
       },
       null,

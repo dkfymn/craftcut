@@ -53,10 +53,15 @@ export async function importSources(
         continue
       }
       const kind = KIND_OF(info)
+      const needsProxy = kind === 'video' && !!info.needsProxy
       const mediaId = store().addMedia({
         name: src.name,
         kind,
         file: src.path,
+        previewFile: null,
+        proxyStatus: needsProxy ? 'generating' : 'none',
+        videoCodec: info.videoCodec,
+        pixFmt: info.pixFmt,
         duration: info.duration,
         width: info.width,
         height: info.height,
@@ -87,8 +92,8 @@ export async function importSources(
       if (item) added.push(item)
       onStatus(`Imported ${label(kind)} ${src.name}`)
 
-      // Thumbnails (still frame + filmstrip) and audio peaks, in the background.
-      void hydrate(mediaId, src.path, kind, info.duration)
+      // Thumbnails (still frame + filmstrip), audio peaks, and fast `.webm` preview proxy in background.
+      void hydrate(mediaId, src.path, kind, info.duration, info.hasAudio, needsProxy)
     } catch (err) {
       onStatus(`Could not import ${src.name}: ${err instanceof Error ? err.message : 'unknown error'}`)
     }
@@ -97,8 +102,53 @@ export async function importSources(
   return added
 }
 
-async function hydrate(id: string, file: string, kind: MediaItem['kind'], duration: number): Promise<void> {
+/** Generate (or reuse cached) `.webm` preview proxy for a media item. */
+export async function ensureProxyForMedia(mediaId: string): Promise<string | null> {
   const store = useStudio.getState
+  const item = store().media.find((m) => m.id === mediaId)
+  if (!item || item.kind !== 'video') return null
+  if (item.previewFile) return item.previewFile
+  if (item.proxyStatus === 'generating') return null
+  store().updateMedia(mediaId, { proxyStatus: 'generating' })
+  try {
+    const res = await window.craftcut.proxy(item.file, item.hasAudio)
+    if (res.ok && res.path) {
+      store().updateMedia(mediaId, { previewFile: res.path, proxyStatus: 'ready' })
+      return res.path
+    }
+    store().updateMedia(mediaId, { proxyStatus: 'failed' })
+    return null
+  } catch {
+    store().updateMedia(mediaId, { proxyStatus: 'failed' })
+    return null
+  }
+}
+
+async function hydrate(
+  id: string,
+  file: string,
+  kind: MediaItem['kind'],
+  duration: number,
+  hasAudio = false,
+  needsProxy = false
+): Promise<void> {
+  const store = useStudio.getState
+  const proxyTask =
+    kind === 'video' && needsProxy
+      ? window.craftcut
+          .proxy(file, hasAudio)
+          .then((res) => {
+            if (res.ok && res.path) {
+              store().updateMedia(id, { previewFile: res.path, proxyStatus: 'ready' })
+            } else {
+              store().updateMedia(id, { proxyStatus: 'failed' })
+            }
+          })
+          .catch(() => {
+            store().updateMedia(id, { proxyStatus: 'failed' })
+          })
+      : Promise.resolve()
+
   try {
     const thumb = await window.craftcut.thumbnail(file, Math.min(1, duration / 2))
     if (thumb) store().updateMedia(id, { thumb })
@@ -114,6 +164,71 @@ async function hydrate(id: string, file: string, kind: MediaItem['kind'], durati
   } catch {
     /* thumbnails/peaks are a nicety */
   }
+  await proxyTask
+}
+
+/**
+ * CapCut-style Freeze Frame: capture the exact video frame at `playheadMs`,
+ * register it as a photo asset, and place a 2.5s still clip at the playhead.
+ */
+export async function freezeFrameAtPlayhead(
+  clipId: string,
+  playheadMs: number,
+  onStatus: (msg: string) => void
+): Promise<boolean> {
+  const store = useStudio.getState
+  const clip = store().clips.find((c) => c.id === clipId)
+  if (!clip || clip.kind !== 'video' || !clip.mediaId) {
+    onStatus('Select a video clip at the playhead to freeze')
+    return false
+  }
+  const media = store().media.find((m) => m.id === clip.mediaId)
+  if (!media) return false
+  if (playheadMs < clip.startMs || playheadMs > clipEndMs(clip)) {
+    onStatus('Move playhead inside the selected video clip')
+    return false
+  }
+  const sourceSec = Math.max(0, (clip.trimStartMs + (playheadMs - clip.startMs) * clip.speed) / 1000)
+  onStatus('Capturing freeze frame…')
+  const res = await window.craftcut.freezeFrame(media.file, sourceSec)
+  if (!res.ok || !res.path) {
+    onStatus(`Freeze frame failed: ${res.error ?? 'unknown error'}`)
+    return false
+  }
+  const freezeName = `${clip.name} (Freeze)`
+  const mediaId = store().addMedia({
+    name: freezeName,
+    kind: 'photo',
+    file: res.path,
+    duration: 2.5,
+    width: media.width,
+    height: media.height,
+    hasAudio: false
+  })
+  const thumb = await window.craftcut.thumbnail(res.path, 0)
+  if (thumb) store().updateMedia(mediaId, { thumb })
+  const draft = createClip('photo', 'video', {
+    id: uid('clip'),
+    mediaId,
+    name: freezeName,
+    startMs: Math.round(playheadMs),
+    durationMs: 2500,
+    trimStartMs: 0,
+    trimEndMs: 2500,
+    scale: clip.scale,
+    scaleX: clip.scaleX,
+    scaleY: clip.scaleY,
+    x: clip.x,
+    y: clip.y,
+    rotation: clip.rotation,
+    flipH: clip.flipH,
+    flipV: clip.flipV,
+    adjust: { ...clip.adjust },
+    layer: clip.layer + 1
+  })
+  store().placeClip(draft, clip.layer + 1)
+  onStatus(`Freeze frame inserted (${sourceSec.toFixed(2)}s)`)
+  return true
 }
 
 /** Resolve real paths for File objects dropped from the OS file manager. */

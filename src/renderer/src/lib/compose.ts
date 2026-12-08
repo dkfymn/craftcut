@@ -18,6 +18,9 @@ export interface FrameState {
   /** Optional per-lane visibility override: laneKey -> visible */
   laneVisible?: (clip: Clip) => boolean
   backgroundColor: string
+  backgroundMode?: 'solid' | 'blur'
+  /** Bypass color grading & filter presets for CapCut-style Original comparison. */
+  compareOriginal?: boolean
   /** Temporary hover preview (filter / transition / text preset) from the library. */
   hover?: HoverPreview | null
 }
@@ -173,6 +176,29 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
 
   const act = s.clips.filter((c) => live(c, s.timeMs) && visible(c)).sort(visualOrder)
 
+  // Optional CapCut-style blurred cover backdrop behind mixed aspect ratios (e.g. 16:9 inside 9:16).
+  if (s.backgroundMode === 'blur') {
+    const bgClip = act.find((c) => c.track === 'video' && c.mediaId)
+    if (bgClip) {
+      const bgMedia = s.media.find((x) => x.id === bgClip.mediaId)
+      const bgEl = bgMedia ? (bgMedia.kind === 'photo' ? s.images.get(bgMedia.id) : s.videos.get(bgMedia.id)) : undefined
+      if (bgMedia && bgEl) {
+        const { w: bsw, h: bsh } = sourceDim(bgMedia, bgEl)
+        const coverScale = Math.max(W / Math.max(1, bsw), H / Math.max(1, bsh)) * 1.12
+        const bw = bsw * coverScale
+        const bh = bsh * coverScale
+        ctx.save()
+        ctx.filter = `blur(${Math.max(12, Math.round(W * 0.026))}px) brightness(0.68)`
+        try {
+          ctx.drawImage(bgEl as CanvasImageSource, (W - bw) / 2, (H - bh) / 2, bw, bh)
+        } catch {
+          /* frame not ready */
+        }
+        ctx.restore()
+      }
+    }
+  }
+
   for (const raw of act) {
     const c = withTextPreset(raw, s.hover)
     if (c.track === 'text') {
@@ -241,7 +267,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, s: FrameState): void {
     const cy = r.y + r.h / 2
     ctx.save()
     ctx.globalAlpha = clipAlpha(c, s.timeMs)
-    ctx.filter = cssFilter(combinedFilter(c))
+    ctx.filter = s.compareOriginal ? 'none' : cssFilter(combinedFilter(c))
     ctx.translate(cx, cy)
     if (c.rotation) ctx.rotate((c.rotation * Math.PI) / 180)
     ctx.scale(c.flipH ? -1 : 1, c.flipV ? -1 : 1)

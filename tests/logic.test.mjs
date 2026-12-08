@@ -36,7 +36,10 @@ import {
   sampleTransition,
   sampleClipTransitions,
   filmstripFrames,
-  initialWindowBounds
+  initialWindowBounds,
+  needsPreviewProxy,
+  proxyCacheKey,
+  buildProxyFfmpegArgs
 } from '../tools/.tmp/logic.mjs'
 
 // ---------------------------------------------------------------------------
@@ -678,4 +681,118 @@ test('paste over an occupied lane promotes to the next free overlay layer', () =
   assert.equal(pasted.layer, 1, 'overlapping paste is promoted above the occupied layer')
   assert.equal(useStudio.getState().clips.length, 2, 'existing clip is never overwritten')
 })
+
+// ---------------------------------------------------------------------------
+// preview proxy (.webm VP8 + Opus for stock Linux Electron)
+// ---------------------------------------------------------------------------
+test('needsPreviewProxy detects H.264/HEVC/10-bit/MOV and skips native 8-bit WebM', () => {
+  assert.equal(needsPreviewProxy({ file: '/a/clip.mp4', hasVideo: true, videoCodec: 'h264', pixFmt: 'yuv420p' }), true)
+  assert.equal(needsPreviewProxy({ file: '/a/clip.mov', hasVideo: true, videoCodec: 'hevc', pixFmt: 'yuv420p10le' }), true)
+  assert.equal(needsPreviewProxy({ file: '/a/clip.webm', hasVideo: true, videoCodec: 'vp9', pixFmt: 'yuv420p10le' }), true)
+  assert.equal(needsPreviewProxy({ file: '/a/clip.webm', hasVideo: true, videoCodec: 'vp8', pixFmt: 'yuv420p' }), false)
+  assert.equal(needsPreviewProxy({ file: '/a/clip.webm', hasVideo: true, videoCodec: 'vp9', pixFmt: 'yuv420p' }), false)
+  assert.equal(needsPreviewProxy({ file: '/a/photo.png', hasVideo: false }), false)
+})
+
+test('proxyCacheKey is deterministic and reacts to file size or mtime changes', () => {
+  const k1 = proxyCacheKey('/tmp/a.mp4', 1024, 1700000000000)
+  const k2 = proxyCacheKey('/tmp/a.mp4', 1024, 1700000000000)
+  const k3 = proxyCacheKey('/tmp/a.mp4', 2048, 1700000000000)
+  assert.equal(k1, k2)
+  assert.notEqual(k1, k3)
+  assert.equal(k1.length, 20)
+})
+
+test('buildProxyFfmpegArgs emits fast VP8+Opus WebM args and respects silent clips', () => {
+  const withAudio = buildProxyFfmpegArgs('/in.mp4', '/out.webm', true)
+  assert.ok(withAudio.includes('libvpx'))
+  assert.ok(withAudio.includes('libopus'))
+  assert.ok(withAudio.includes('webm'))
+  const silent = buildProxyFfmpegArgs('/in.mp4', '/out.webm', false)
+  assert.ok(silent.includes('-an'))
+  assert.ok(!silent.includes('libopus'))
+})
+
+// ---------------------------------------------------------------------------
+// store: detachAudio & In/Out export range
+// ---------------------------------------------------------------------------
+test('detachAudio extracts an audio clip on layer -1 and mutes source video with Undo support', () => {
+  const s = useStudio.getState()
+  s.newProject()
+  const mid = s.addMedia({
+    name: 'v.mp4',
+    kind: 'video',
+    file: '/v.mp4',
+    duration: 5,
+    width: 1920,
+    height: 1080,
+    hasAudio: true
+  })
+  const vc = createClip('video', 'video', {
+    id: 'vid1',
+    mediaId: mid,
+    name: 'v',
+    startMs: 1000,
+    durationMs: 3000,
+    trimStartMs: 500,
+    trimEndMs: 3500,
+    layer: 0
+  })
+  s.addClip(vc)
+  const detached = useStudio.getState().detachAudio('vid1')
+  assert.ok(detached)
+  assert.equal(detached.track, 'audio')
+  assert.equal(detached.layer, -1)
+  assert.equal(detached.startMs, 1000)
+  assert.equal(detached.durationMs, 3000)
+  assert.equal(detached.trimStartMs, 500)
+  const updatedVideo = useStudio.getState().clips.find((c) => c.id === 'vid1')
+  assert.equal(updatedVideo.muted, true)
+  useStudio.getState().undo()
+  assert.equal(useStudio.getState().clips.length, 1)
+  assert.equal(useStudio.getState().clips[0].muted, false)
+})
+
+test('buildPlan trims and shifts clips cleanly when rangeStartMs and rangeEndMs are set', () => {
+  const c1 = createClip('video', 'video', {
+    id: 'r1',
+    mediaId: 'm1',
+    startMs: 0,
+    durationMs: 4000,
+    trimStartMs: 0,
+    trimEndMs: 4000,
+    layer: 0
+  })
+  const c2 = createClip('video', 'video', {
+    id: 'r2',
+    mediaId: 'm1',
+    startMs: 5000,
+    durationMs: 3000,
+    trimStartMs: 0,
+    trimEndMs: 3000,
+    layer: 0
+  })
+  const plan = buildPlan(
+    {
+      output: 'o',
+      ratio: '16:9',
+      fps: 30,
+      backgroundColor: '#000',
+      clips: [c1, c2],
+      media,
+      trackFlags: flags,
+      muted: true,
+      crf: 20,
+      rangeStartMs: 1000,
+      rangeEndMs: 3000
+    },
+    { rasterizeText: raster }
+  )
+  assert.equal(plan.durationMs, 2000)
+  assert.equal(plan.video.length, 1, 'clips outside the marked range are excluded')
+  assert.equal(plan.video[0].startMs, 0)
+  assert.equal(plan.video[0].durationMs, 2000)
+  assert.equal(plan.video[0].trimStartMs, 1000)
+})
+
 

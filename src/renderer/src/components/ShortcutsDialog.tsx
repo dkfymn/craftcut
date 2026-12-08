@@ -33,10 +33,13 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['Drag ruler', 'Scrub the playhead (works while playing)'],
       ['← / →', 'Step one frame'],
       ['Home / End', 'Jump to start / end'],
+      ['I / O', 'Set export In / Out markers'],
+      ['Shift + X', 'Clear In / Out range'],
       ['Shift + Wheel', 'Scroll the timeline sideways'],
       ['Alt + drag', 'Bypass canvas guide snap'],
       ['V', 'Select tool'],
-      ['+ / −', 'Zoom timeline in / out']
+      ['+ / −', 'Zoom timeline in / out'],
+      ['?', 'Show keyboard shortcuts']
     ]
   }
 ]

@@ -26,18 +26,25 @@ export default function ExportDialog(p: {
   const project = useStudio((s) => s.project)
   const trackFlags = useStudio((s) => s.trackFlags)
   const laneFlags = useStudio((s) => s.laneFlags)
+  const rangeInMs = useStudio((s) => s.rangeInMs)
+  const rangeOutMs = useStudio((s) => s.rangeOutMs)
 
   const r = ratioOf(project.ratio)
   const totalMs = durationMs(clips)
+  const hasMarkedRange = rangeInMs != null && rangeOutMs != null && rangeOutMs > rangeInMs
 
   const [output, setOutput] = useState('')
   const [quality, setQuality] = useState('balanced')
+  const [exportScope, setExportScope] = useState<'full' | 'range'>(hasMarkedRange ? 'range' : 'full')
   const [busy, setBusy] = useState(false)
   const [ratioDone, setRatioDone] = useState(0)
   const [elapsed, setElapsed] = useState(0)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const exportId = useRef<string | null>(null)
   const crf = QUALITY.find((q) => q.id === quality)?.crf ?? 20
+
+  const useRange = hasMarkedRange && exportScope === 'range'
+  const effectiveDurationMs = useRange ? rangeOutMs! - rangeInMs! : totalMs
 
   const suggested = `${safeFileName(project.name)}-export.mp4`
   const folder = output ? output.slice(0, output.lastIndexOf('/')) : 'Not set — choose an output file'
@@ -54,9 +61,11 @@ export default function ExportDialog(p: {
         trackFlags,
         laneFlags,
         muted: p.muted,
-        crf
+        crf,
+        rangeStartMs: useRange ? rangeInMs : null,
+        rangeEndMs: useRange ? rangeOutMs : null
       }),
-    [output, project, clips, media, trackFlags, laneFlags, p.muted, crf]
+    [output, project, clips, media, trackFlags, laneFlags, p.muted, crf, useRange, rangeInMs, rangeOutMs]
   )
 
   useEffect(() => {
@@ -129,7 +138,7 @@ export default function ExportDialog(p: {
   return (
     <Modal
       title="Export MP4"
-      subtitle={`${r.width}×${r.height} · ${project.fps} fps · ${timecode(totalMs, project.fps)} · H.264 + AAC`}
+      subtitle={`${r.width}×${r.height} · ${project.fps} fps · ${timecode(effectiveDurationMs, project.fps)} · H.264 + AAC`}
       onClose={busy ? () => undefined : p.onClose}
       footer={
         <>
@@ -182,12 +191,42 @@ export default function ExportDialog(p: {
           </div>
           <div className="rounded-lg border border-line bg-elev px-3 py-2">
             <div className="cc-label mb-1">Duration</div>
-            <div className="tnum text-[12px] text-mist-100">{timecode(totalMs, project.fps)}</div>
+            <div className="tnum text-[12px] text-mist-100">{timecode(effectiveDurationMs, project.fps)}</div>
             <div className="text-[10px] text-mist-500">
               {plan.video.length} video · {plan.overlays.length} text · {plan.audio.length} audio
             </div>
           </div>
         </div>
+
+        {hasMarkedRange ? (
+          <div>
+            <div className="cc-label mb-1.5">Export Range</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setExportScope('full')}
+                className={cn(
+                  'rounded-lg border px-3 py-2 text-left',
+                  exportScope === 'full' ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                )}
+              >
+                <div className="text-[12px] text-mist-100">Full Timeline</div>
+                <div className="tnum text-[10px] text-mist-500">{timecode(totalMs, project.fps)}</div>
+              </button>
+              <button
+                onClick={() => setExportScope('range')}
+                className={cn(
+                  'rounded-lg border px-3 py-2 text-left',
+                  exportScope === 'range' ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                )}
+              >
+                <div className="text-[12px] text-mist-100">Marked Range (I → O)</div>
+                <div className="tnum text-[10px] text-mist-500">
+                  {timecode(rangeInMs!, project.fps)} – {timecode(rangeOutMs!, project.fps)}
+                </div>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div>
           <div className="cc-label mb-1.5">Quality (CRF)</div>

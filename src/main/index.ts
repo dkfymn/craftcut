@@ -8,6 +8,7 @@ import ffmpegStaticPath from 'ffmpeg-static'
 import ffprobeStaticPath from 'ffprobe-static'
 import { buildFfmpegArgs, type ExportPlan } from './ffmpeg-args'
 import { initialWindowBounds } from './window-bounds'
+import { buildProxyFfmpegArgs, needsPreviewProxy, proxyCacheKey } from './preview-proxy'
 
 // ---------------------------------------------------------------------------
 // argv
@@ -24,6 +25,12 @@ const ROOT = path.join(__dirname, '../..')
 
 if (SHOT_FILE) app.disableHardwareAcceleration()
 if (process.getuid && process.getuid() === 0) app.commandLine.appendSwitch('no-sandbox')
+// Native Wayland support on GNOME/Wayland sessions prevents XWayland/Mutter
+// from unmaximizing or shrinking the window to half-size on 3-finger swipes.
+if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY && !SHOT_FILE) {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
+  app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations')
+}
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true } }
@@ -223,10 +230,10 @@ function createWindow(): BrowserWindow {
     frame: true,
     resizable: true,
     maximizable: true,
-    fullscreenable: false,
+    fullscreenable: true,
     kiosk: false,
     alwaysOnTop: false,
-    backgroundColor: '#111214',
+    backgroundColor: '#0e1015',
     show: false,
     title: 'CraftCut',
     autoHideMenuBar: true,
@@ -243,15 +250,15 @@ function createWindow(): BrowserWindow {
   w.webContents.setBackgroundThrottling(false)
   Menu.setApplicationMenu(null)
 
-  // Maximise once, after the frame is ready. No blur/focus/resize/unmaximize
-  // handlers ever call setBounds/setSize/unmaximize/minimize.
+  // Map first, then maximize once — required by GNOME Mutter/Wayland xdg-shell
+  // so the maximized state sticks across 3-finger overview/workspace switches.
   w.once('ready-to-show', () => {
     if (shot) {
       w.showInactive()
       return
     }
-    w.maximize()
     w.show()
+    w.maximize()
     w.focus()
   })
 
@@ -375,6 +382,9 @@ export interface ProbeResult {
   height: number
   hasVideo: boolean
   hasAudio: boolean
+  videoCodec?: string
+  pixFmt?: string
+  needsProxy?: boolean
 }
 
 function runCapture(cmd: string, args: string[], timeoutMs: number): Promise<string> {
@@ -406,13 +416,26 @@ ipcMain.handle('media:probe', async (_e, file: string): Promise<ProbeResult> => 
       const v = streams.find((s) => s.codec_type === 'video')
       const a = streams.find((s) => s.codec_type === 'audio')
       const dur = parseFloat(String(data.format?.duration ?? v?.duration ?? a?.duration ?? '0')) || 0
+      const videoCodec = typeof v?.codec_name === 'string' ? v.codec_name : ''
+      const pixFmt = typeof v?.pix_fmt === 'string' ? v.pix_fmt : ''
+      const ext = path.extname(file).toLowerCase()
+      const attachedPic = (v?.disposition as { attached_pic?: number } | undefined)?.attached_pic === 1
+      const isImageExt = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'].includes(ext)
+      const hasVideo = !!v
+      const isStillImage = hasVideo && (isImageExt || attachedPic || (dur <= 0.1 && ['mjpeg', 'png', 'webp', 'bmp'].includes(videoCodec.toLowerCase())))
       return {
         ok: true,
         duration: dur,
         width: Number(v?.width ?? 0) || 0,
         height: Number(v?.height ?? 0) || 0,
-        hasVideo: !!v,
-        hasAudio: !!a
+        hasVideo: hasVideo && !isStillImage,
+        hasAudio: !!a,
+        videoCodec,
+        pixFmt,
+        needsProxy:
+          hasVideo && !isStillImage
+            ? needsPreviewProxy({ file, hasVideo: true, videoCodec, pixFmt })
+            : false
       }
     } catch (err) {
       lastError = String(err)
@@ -494,6 +517,102 @@ ipcMain.handle('media:waveform', async (_e, file: string, buckets: number): Prom
   }
   return []
 })
+
+// ---------------------------------------------------------------------------
+// preview proxy (.webm VP8 + Opus) & freeze-frame extraction
+// ---------------------------------------------------------------------------
+const proxyDir = (): string => path.join(app.getPath('userData'), 'proxies')
+const freezeDir = (): string => path.join(app.getPath('userData'), 'freeze')
+const proxyInFlight = new Map<string, Promise<{ ok: boolean; path?: string; cached?: boolean; error?: string }>>()
+
+ipcMain.handle(
+  'media:proxy',
+  async (
+    _e,
+    file: string,
+    hasAudio = true
+  ): Promise<{ ok: boolean; path?: string; cached?: boolean; error?: string }> => {
+    let stat: fs.Stats
+    try {
+      stat = await fs.promises.stat(file)
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+    const key = proxyCacheKey(file, stat.size, stat.mtimeMs)
+    const dir = proxyDir()
+    const target = path.join(dir, `${key}.webm`)
+
+    if (fs.existsSync(target) && fs.statSync(target).size > 0) {
+      return { ok: true, path: target, cached: true }
+    }
+    const running = proxyInFlight.get(key)
+    if (running) return running
+
+    const task = (async (): Promise<{ ok: boolean; path?: string; cached?: boolean; error?: string }> => {
+      fs.mkdirSync(dir, { recursive: true })
+      const tmpOut = path.join(dir, `${key}.${Date.now()}.tmp.webm`)
+      let lastError = 'ffmpeg unavailable'
+      for (const cmd of resolveToolChain('ffmpeg')) {
+        try {
+          const args = buildProxyFfmpegArgs(file, tmpOut, hasAudio)
+          await new Promise<void>((resolve, reject) => {
+            const proc = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+            let errText = ''
+            proc.stderr.setEncoding('utf8')
+            proc.stderr.on('data', (c: string) => {
+              errText = (errText + c).slice(-2000)
+            })
+            proc.on('error', reject)
+            proc.on('close', (code) => {
+              if (code === 0) resolve()
+              else reject(new Error(errText.trim() || `ffmpeg proxy exited ${code}`))
+            })
+          })
+          if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 0) {
+            await fs.promises.rename(tmpOut, target)
+            return { ok: true, path: target, cached: false }
+          }
+        } catch (err) {
+          lastError = String(err)
+          await fs.promises.rm(tmpOut, { force: true }).catch(() => undefined)
+        }
+      }
+      return { ok: false, error: lastError }
+    })()
+
+    proxyInFlight.set(key, task)
+    try {
+      return await task
+    } finally {
+      proxyInFlight.delete(key)
+    }
+  }
+)
+
+ipcMain.handle(
+  'media:freezeFrame',
+  async (_e, file: string, atSeconds: number): Promise<{ ok: boolean; path?: string; error?: string }> => {
+    const dir = freezeDir()
+    fs.mkdirSync(dir, { recursive: true })
+    const out = path.join(dir, `freeze-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.png`)
+    let lastError = 'ffmpeg unavailable'
+    for (const cmd of resolveToolChain('ffmpeg')) {
+      try {
+        await runCapture(
+          cmd,
+          ['-y', '-v', 'error', '-ss', String(Math.max(0, atSeconds)), '-i', file, '-frames:v', '1', out],
+          20000
+        )
+        if (fs.existsSync(out) && fs.statSync(out).size > 0) {
+          return { ok: true, path: out }
+        }
+      } catch (err) {
+        lastError = String(err)
+      }
+    }
+    return { ok: false, error: lastError }
+  }
+)
 
 // ---------------------------------------------------------------------------
 // settings ipc

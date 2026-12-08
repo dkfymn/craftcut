@@ -3,6 +3,7 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Music,
   Pause,
   Play,
@@ -276,11 +277,21 @@ function MediaCard({ item, used, onStatus }: { item: MediaItem; used: boolean; o
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col justify-center">
-        <div className="truncate text-[11.5px] text-mist-100" title={item.name}>
+        <div className="truncate text-[11.5px] font-medium text-mist-100" title={item.name}>
           {item.name}
         </div>
-        <div className="tnum text-[10px] text-mist-500">
-          {item.kind === 'photo' ? `${item.width}×${item.height}` : item.kind === 'audio' ? 'Audio' : 'Video'}
+        <div className="tnum mt-0.5 flex items-center gap-1.5 text-[10px] text-mist-500">
+          <span>
+            {item.kind === 'photo' ? `${item.width}×${item.height}` : item.kind === 'audio' ? 'Audio' : 'Video'}
+          </span>
+          {item.proxyStatus === 'generating' ? (
+            <span className="inline-flex items-center gap-1 rounded bg-accent/15 px-1 py-0.5 text-[9px] text-accent-2">
+              <Loader2 size={9} className="animate-spin" />
+              Proxy…
+            </span>
+          ) : item.proxyStatus === 'ready' ? (
+            <span className="rounded bg-ok/15 px-1 py-0.5 text-[9px] text-ok">Proxy</span>
+          ) : null}
         </div>
       </div>
 
@@ -312,7 +323,7 @@ function AudioTab({ media, onStatus }: { media: MediaItem[]; onStatus: (s: strin
 function AuditionRow({ item }: { item: MediaItem; onStatus: (s: string) => void }): React.ReactNode {
   const ref = useRef<HTMLAudioElement | null>(null)
   const [playing, setPlaying] = useState(false)
-  const src = window.craftcut.fileUrl(item.file)
+  const src = window.craftcut.fileUrl(item.previewFile || item.file)
   return (
     <div
       {...assetDragProps({ kind: 'media', mediaId: item.id }, 'Drag audio to an audio lane')}

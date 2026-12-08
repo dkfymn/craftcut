@@ -8,6 +8,22 @@ export interface ProbeResult {
   height: number
   hasVideo: boolean
   hasAudio: boolean
+  videoCodec?: string
+  pixFmt?: string
+  needsProxy?: boolean
+}
+
+export interface ProxyResult {
+  ok: boolean
+  path?: string
+  cached?: boolean
+  error?: string
+}
+
+export interface FreezeFrameResult {
+  ok: boolean
+  path?: string
+  error?: string
 }
 
 export type TransitionType =
@@ -114,6 +130,8 @@ export interface CraftCutBridge {
   thumbnail: (file: string, at: number) => Promise<string | null>
   filmstrip: (file: string, duration: number, count?: number) => Promise<string[]>
   waveform: (file: string, buckets: number) => Promise<number[]>
+  proxy: (file: string, hasAudio?: boolean) => Promise<ProxyResult>
+  freezeFrame: (file: string, atSeconds: number) => Promise<FreezeFrameResult>
 
   saveProject: (
     json: string,
@@ -153,6 +171,10 @@ const api: CraftCutBridge = {
     ipcRenderer.invoke('media:filmstrip', file, duration, count),
   waveform: (file: string, buckets: number): Promise<number[]> =>
     ipcRenderer.invoke('media:waveform', file, buckets),
+  proxy: (file: string, hasAudio = true): Promise<ProxyResult> =>
+    ipcRenderer.invoke('media:proxy', file, hasAudio),
+  freezeFrame: (file: string, atSeconds: number): Promise<FreezeFrameResult> =>
+    ipcRenderer.invoke('media:freezeFrame', file, atSeconds),
 
   saveProject: (
     json: string,

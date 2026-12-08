@@ -107,21 +107,37 @@ function ProjectSettings(): React.ReactNode {
         />
       </Section>
 
-      <Field label="Background Colour">
-        <span className="flex items-center gap-2">
-          <input
-            type="color"
-            className="h-7 w-10"
-            value={project.backgroundColor}
-            onChange={(e) => setProject({ backgroundColor: e.target.value })}
-          />
-          <input
-            className="cc-field tnum flex-1"
-            value={project.backgroundColor}
-            onChange={(e) => setProject({ backgroundColor: e.target.value })}
-          />
-        </span>
-      </Field>
+      <Section title="Canvas Backdrop">
+        <Seg
+          value={project.backgroundMode ?? 'solid'}
+          options={[
+            { id: 'solid', label: 'Solid Color' },
+            { id: 'blur', label: 'Blurred Fill' }
+          ]}
+          onChange={(v) => setProject({ backgroundMode: v as 'solid' | 'blur' })}
+        />
+        {(project.backgroundMode ?? 'solid') === 'solid' ? (
+          <Field label="Background Colour">
+            <span className="flex items-center gap-2">
+              <input
+                type="color"
+                className="h-7 w-10"
+                value={project.backgroundColor}
+                onChange={(e) => setProject({ backgroundColor: e.target.value })}
+              />
+              <input
+                className="cc-field tnum flex-1"
+                value={project.backgroundColor}
+                onChange={(e) => setProject({ backgroundColor: e.target.value })}
+              />
+            </span>
+          </Field>
+        ) : (
+          <p className="text-[10.5px] text-mist-500">
+            Fills letterbox / pillarbox edges with a soft blurred copy of the active video (ideal for 9:16 vertical edits).
+          </p>
+        )}
+      </Section>
 
       <Section title="Summary">
         <div className="space-y-1 rounded-lg border border-line bg-elev px-2.5 py-2 text-[11px] text-mist-300">
