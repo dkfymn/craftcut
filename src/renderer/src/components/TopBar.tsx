@@ -118,7 +118,7 @@ export default function TopBar(p: {
 
       <div className="flex items-center justify-center">
         <input
-          className="h-8 w-60 rounded-lg border border-transparent bg-shell/80 px-3 text-center text-[13px] font-medium text-mist-100 outline-none transition-colors hover:border-line focus:border-accent focus:bg-shell"
+          className="h-8 w-60 rounded-lg border border-transparent bg-shell/80 px-3 text-center text-[13px] font-medium text-mist-100 transition-colors hover:border-line focus:border-accent focus:bg-shell"
           value={draft}
           spellCheck={false}
           aria-label="Project name"

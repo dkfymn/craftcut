@@ -305,30 +305,30 @@ function BasicTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => vo
         <Slider label="Scale" value={clip.scale} min={0.1} max={4} step={0.01} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => patch({ scale: v })} />
         {!uniformScale ? (
           <div className="grid grid-cols-2 gap-2">
-            <NumField label="Width" value={clip.scaleX ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleX: v })} />
-            <NumField label="Height" value={clip.scaleY ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleY: v })} />
+            <NumField label="Width" value={clip.scaleX ?? 1} min={0.1} max={10} step={0.01} suffix="×" compact onChange={(v) => patch({ scaleX: v })} />
+            <NumField label="Height" value={clip.scaleY ?? 1} min={0.1} max={10} step={0.01} suffix="×" compact onChange={(v) => patch({ scaleY: v })} />
           </div>
         ) : null}
         <div className="grid grid-cols-2 gap-2">
-          <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ x: v })} />
-          <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ y: v })} />
+          <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" compact onChange={(v) => patch({ x: v })} />
+          <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" compact onChange={(v) => patch({ y: v })} />
         </div>
         <AlignRow value={clip} patch={patch} />
         <Slider label="Rotation" value={clip.rotation} min={-180} max={180} step={1} format={(v) => `${v.toFixed(0)}°`} onChange={(v) => patch({ rotation: v })} />
         <Slider label="Opacity" value={clip.opacity} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patch({ opacity: v })} />
-        <div className="flex gap-1.5">
+        <div className="flex gap-2">
           <button
-            className={cn('cc-btn flex-1 justify-center', clip.flipH && 'border-accent/60 text-accent-2')}
+            className={cn('cc-btn flex-1 justify-center', clip.flipH && 'border-accent text-accent-2')}
             onClick={() => patch({ flipH: !clip.flipH })}
           >
-            <FlipHorizontal2 size={13} />
+            <FlipHorizontal2 size={16} strokeWidth={1.5} />
             Mirror
           </button>
           <button
-            className={cn('cc-btn flex-1 justify-center', clip.flipV && 'border-accent/60 text-accent-2')}
+            className={cn('cc-btn flex-1 justify-center', clip.flipV && 'border-accent text-accent-2')}
             onClick={() => patch({ flipV: !clip.flipV })}
           >
-            <FlipVertical2 size={13} />
+            <FlipVertical2 size={16} strokeWidth={1.5} />
             Flip V
           </button>
         </div>
@@ -346,15 +346,15 @@ function BasicTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => vo
 /** Quick alignment buttons: frame edges, centre and thirds. */
 function AlignRow({ value, patch }: { value: Clip; patch: (p: Partial<Clip>) => void }): React.ReactNode {
   const spots: Array<{ label: string; x: number; y: number; icon: React.ReactNode }> = [
-    { label: 'Top left', x: 25, y: 25, icon: <ArrowUpLeft size={13} /> },
-    { label: 'Top centre', x: 50, y: 16, icon: <ArrowUp size={13} /> },
-    { label: 'Top right', x: 75, y: 25, icon: <ArrowUpRight size={13} /> },
-    { label: 'Left', x: 25, y: 50, icon: <ArrowLeft size={13} /> },
-    { label: 'Centre', x: 50, y: 50, icon: <Move size={13} /> },
-    { label: 'Right', x: 75, y: 50, icon: <ArrowRight size={13} /> },
-    { label: 'Bottom left', x: 25, y: 75, icon: <ArrowDownLeft size={13} /> },
-    { label: 'Bottom centre', x: 50, y: 84, icon: <ArrowDown size={13} /> },
-    { label: 'Bottom right', x: 75, y: 75, icon: <ArrowDownRight size={13} /> }
+    { label: 'Top left', x: 25, y: 25, icon: <ArrowUpLeft size={16} strokeWidth={1.5} /> },
+    { label: 'Top centre', x: 50, y: 16, icon: <ArrowUp size={16} strokeWidth={1.5} /> },
+    { label: 'Top right', x: 75, y: 25, icon: <ArrowUpRight size={16} strokeWidth={1.5} /> },
+    { label: 'Left', x: 25, y: 50, icon: <ArrowLeft size={16} strokeWidth={1.5} /> },
+    { label: 'Centre', x: 50, y: 50, icon: <Move size={16} strokeWidth={1.5} /> },
+    { label: 'Right', x: 75, y: 50, icon: <ArrowRight size={16} strokeWidth={1.5} /> },
+    { label: 'Bottom left', x: 25, y: 75, icon: <ArrowDownLeft size={16} strokeWidth={1.5} /> },
+    { label: 'Bottom centre', x: 50, y: 84, icon: <ArrowDown size={16} strokeWidth={1.5} /> },
+    { label: 'Bottom right', x: 75, y: 75, icon: <ArrowDownRight size={16} strokeWidth={1.5} /> }
   ]
   const active = (s: { x: number; y: number }): boolean =>
     Math.abs(value.x - s.x) < 0.6 && Math.abs(value.y - s.y) < 0.6
@@ -427,7 +427,7 @@ function TransitionPanel({ clip, onStatus }: { clip: Clip; onStatus: (s: string)
               }}
               className={cn(
                 'rounded-md border px-2 py-1.5 text-[11px] text-left transition-colors',
-                active.type === t.id ? 'border-accent bg-accent/10 text-accent-2' : 'border-line bg-elev text-mist-100 hover:border-accent/50'
+                active.type === t.id ? 'border-accent bg-hover text-accent-2' : 'border-line bg-elev text-mist-100 hover:border-line-strong'
               )}
               title={t.hint}
             >
@@ -570,21 +570,21 @@ function StyleTab({ clip, patch }: { clip: Clip; patch: (p: Partial<Clip>) => vo
       </Section>
       <Section title="Layout" right={<button className={cn('cc-pill', uniformScale && 'active')} onClick={toggleUniformScale}>{uniformScale ? 'Uniform' : 'Free'}</button>}>
         <div className="grid grid-cols-2 gap-2">
-          <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ x: v })} />
-          <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" onChange={(v) => patch({ y: v })} />
+          <NumField label="Position X" value={clip.x} min={-50} max={150} step={0.5} suffix="%" compact onChange={(v) => patch({ x: v })} />
+          <NumField label="Position Y" value={clip.y} min={-50} max={150} step={0.5} suffix="%" compact onChange={(v) => patch({ y: v })} />
         </div>
         <AlignRow value={clip} patch={patch} />
         <Slider label="Scale" value={clip.scale} min={0.1} max={4} step={0.01} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => patch({ scale: v })} />
         {!uniformScale ? (
           <div className="grid grid-cols-2 gap-2">
-            <NumField label="Width" value={clip.scaleX ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleX: v })} />
-            <NumField label="Height" value={clip.scaleY ?? 1} min={0.1} max={10} step={0.01} suffix="×" onChange={(v) => patch({ scaleY: v })} />
+            <NumField label="Width" value={clip.scaleX ?? 1} min={0.1} max={10} step={0.01} suffix="×" compact onChange={(v) => patch({ scaleX: v })} />
+            <NumField label="Height" value={clip.scaleY ?? 1} min={0.1} max={10} step={0.01} suffix="×" compact onChange={(v) => patch({ scaleY: v })} />
           </div>
         ) : null}
         <Slider label="Opacity" value={clip.opacity} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patch({ opacity: v })} />
-        <div className="flex gap-1.5">
-          <button className={cn('cc-btn flex-1 justify-center', clip.flipH && 'border-accent/60 text-accent-2')} onClick={() => patch({ flipH: !clip.flipH })}><FlipHorizontal2 size={13} />Mirror</button>
-          <button className={cn('cc-btn flex-1 justify-center', clip.flipV && 'border-accent/60 text-accent-2')} onClick={() => patch({ flipV: !clip.flipV })}><FlipVertical2 size={13} />Flip V</button>
+        <div className="flex gap-2">
+          <button className={cn('cc-btn flex-1 justify-center', clip.flipH && 'border-accent text-accent-2')} onClick={() => patch({ flipH: !clip.flipH })}><FlipHorizontal2 size={16} strokeWidth={1.5} />Mirror</button>
+          <button className={cn('cc-btn flex-1 justify-center', clip.flipV && 'border-accent text-accent-2')} onClick={() => patch({ flipV: !clip.flipV })}><FlipVertical2 size={16} strokeWidth={1.5} />Flip V</button>
         </div>
       </Section>
     </div>

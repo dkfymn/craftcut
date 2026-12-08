@@ -296,7 +296,7 @@ function MediaCard({ item, used, onStatus }: { item: MediaItem; used: boolean; o
       </div>
 
       <button
-        className="my-auto grid h-7 w-7 shrink-0 place-items-center rounded-md bg-mist-100 text-shell opacity-0 transition-opacity group-hover:opacity-100"
+        className="my-auto grid h-7 w-7 shrink-0 place-items-center rounded-md bg-mist-100 text-shell opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
         title="Add to timeline"
         aria-label="Add to timeline"
         onClick={() => addMediaToTimeline(item.id, onStatus)}
@@ -378,7 +378,7 @@ function TextTab(): React.ReactNode {
             onClick={() => addTextPreset(p.id)}
             className="w-full overflow-hidden rounded-lg border border-line bg-elev text-left transition-colors hover:border-violet/60"
           >
-            <div className="relative flex h-[52px] items-center justify-center overflow-hidden bg-[#0d1016] px-2">
+            <div className="relative flex h-[52px] items-center justify-center overflow-hidden bg-shell px-2">
               <div
                 className="max-w-full truncate"
                 style={{
@@ -485,7 +485,7 @@ function TransitionsTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: stri
               }}
               className={cn(
                 'group overflow-hidden rounded-lg border text-left transition-colors',
-                active?.type === t.id ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-accent/50'
+                active?.type === t.id ? 'border-accent bg-hover' : 'border-line bg-elev hover:border-line-strong'
               )}
             >
               <div className="relative h-[54px] overflow-hidden">
@@ -555,7 +555,7 @@ function FiltersTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: string) 
               }}
               className={cn(
                 'overflow-hidden rounded-lg border text-left transition-colors',
-                target?.adjust.filterPreset === f.id ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-accent/50'
+                target?.adjust.filterPreset === f.id ? 'border-accent bg-hover' : 'border-line bg-elev hover:border-line-strong'
               )}
             >
               <div className="relative h-[54px] overflow-hidden">

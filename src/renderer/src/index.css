@@ -24,6 +24,10 @@
   --color-danger: #e5484d;
   --color-ok: #4cc38a;
 
+  /* Typography */
+  --font-sans: 'IBM Plex Sans', Inter, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', 'Ubuntu Mono', ui-monospace, monospace;
+
   /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -94,10 +98,6 @@
   .tnum {
     font-variant-numeric: tabular-nums;
     font-feature-settings: 'tnum';
-  }
-
-  .font-mono {
-    font-family: 'IBM Plex Mono', 'JetBrains Mono', 'Ubuntu Mono', ui-monospace, monospace;
   }
 
   /* Calibrated matte monitor surround — zero tint, zero wash, zero pattern */
@@ -223,6 +223,10 @@
   }
   .cc-field:focus {
     border-color: var(--color-accent);
+  }
+  .cc-field:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
   }
 
   /* Sentence-case label — never uppercase tracked */

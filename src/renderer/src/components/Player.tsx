@@ -713,13 +713,13 @@ export default function Player({
         </div>
       </div>
 
-      <div className="flex h-12 shrink-0 items-center gap-3 border-t border-line bg-panel px-4">
-        <span className="tnum font-mono flex w-40 items-center gap-1.5 text-[12px]">
+      <div className="@container flex h-12 shrink-0 items-center justify-between gap-2 overflow-hidden border-t border-line bg-panel px-3">
+        <span className="tnum font-mono flex shrink-0 items-center gap-1 text-[11px] @[560px]:text-[12px]">
           <span className="font-medium text-mist-100">{timecode(playheadMs, fps)}</span>
-          <span className="text-mist-500">/</span>
-          <span className="text-mist-500">{timecode(total, fps)}</span>
+          <span className="hidden text-mist-500 @[520px]:inline">/</span>
+          <span className="hidden text-mist-500 @[520px]:inline">{timecode(total, fps)}</span>
         </span>
-        <span className="mx-auto flex items-center gap-1">
+        <span className="flex shrink-0 items-center gap-0.5 @[560px]:gap-1">
           <Tip label="Jump to start · Home">
             <button className="cc-icon-btn" onClick={() => setPlayhead(0)} aria-label="Jump to start">
               <SkipBack size={16} strokeWidth={1.5} />
@@ -732,7 +732,7 @@ export default function Player({
           </Tip>
           <Tip label="Play / Pause · Space">
             <button
-              className="mx-1 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-mist-100 text-shell transition-colors hover:bg-white active:scale-[0.98]"
+              className="mx-0.5 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-mist-100 text-shell transition-colors hover:bg-white active:scale-[0.98]"
               onClick={onTogglePlay}
               aria-label={playing ? 'Pause' : 'Play'}
             >
@@ -751,7 +751,7 @@ export default function Player({
           </Tip>
         </span>
 
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 @[560px]:gap-1.5">
           <Tip label="Compare original">
             <button
               className={cn('cc-icon-btn', compareOriginal && 'active')}
@@ -762,7 +762,7 @@ export default function Player({
             </button>
           </Tip>
           <select
-            className="cc-field h-8 w-16 py-0 text-[12px]"
+            className="cc-field h-8 w-14 px-1.5 py-0 text-[12px]"
             value={ratio}
             onChange={(e) => setProject({ ratio: e.target.value as RatioId })}
             title="Aspect ratio"
@@ -779,7 +779,7 @@ export default function Player({
             </button>
           </Tip>
           <select
-            className="cc-field h-8 w-16 py-0 text-[12px]"
+            className="cc-field hidden h-8 w-14 px-1.5 py-0 text-[12px] @[520px]:block"
             value={zoom}
             onChange={(e) => setZoom(e.target.value as Zoom)}
             title="Preview zoom"
@@ -795,7 +795,8 @@ export default function Player({
           </Tip>
           <input
             type="range"
-            className="w-16"
+            aria-label="Preview volume"
+            className="hidden @[560px]:block w-16"
             min={0}
             max={1}
             step={0.01}

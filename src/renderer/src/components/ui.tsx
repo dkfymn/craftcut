@@ -48,6 +48,7 @@ export function NumField({
   step,
   suffix,
   precision = 2,
+  compact = false,
   onChange
 }: {
   label: string
@@ -57,25 +58,40 @@ export function NumField({
   step: number
   suffix?: string
   precision?: number
+  compact?: boolean
   onChange: (v: number) => void
 }): ReactNode {
   const p = Math.pow(10, precision)
+  const input = (
+    <input
+      type="number"
+      className={cn('cc-field tnum font-mono text-right', compact ? 'h-8 min-w-0 flex-1' : 'w-20')}
+      value={Number.isFinite(value) ? Math.round(value * p) / p : 0}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(e) => {
+        const n = Number(e.target.value)
+        if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)))
+      }}
+    />
+  )
+  if (compact) {
+    return (
+      <label className="flex min-w-0 flex-col gap-1">
+        <span className="cc-label truncate">{label}</span>
+        <span className="flex items-center gap-1">
+          {input}
+          {suffix ? <span className="shrink-0 text-[12px] text-mist-500">{suffix}</span> : null}
+        </span>
+      </label>
+    )
+  }
   return (
     <label className="flex items-center justify-between gap-2">
       <span className="cc-label">{label}</span>
       <span className="flex items-center gap-1">
-        <input
-          type="number"
-          className="cc-field tnum font-mono w-20 text-right"
-          value={Number.isFinite(value) ? Math.round(value * p) / p : 0}
-          min={min}
-          max={max}
-          step={step}
-          onChange={(e) => {
-            const n = Number(e.target.value)
-            if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)))
-          }}
-        />
+        {input}
         {suffix ? <span className="w-6 text-[12px] text-mist-500">{suffix}</span> : null}
       </span>
     </label>

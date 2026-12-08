@@ -1096,7 +1096,7 @@ function ToolButton({
 }): React.ReactNode {
   return (
     <Tip label={label}>
-      <button className="cc-icon-btn" onClick={onClick} disabled={disabled}>
+      <button className="cc-icon-btn" onClick={onClick} disabled={disabled} aria-label={label}>
         {icon}
       </button>
     </Tip>
@@ -1125,19 +1125,31 @@ function LaneGutter({
         <>
           {audio ? (
             <Tip label={flags.muted ? 'Unmute lane' : 'Mute lane'}>
-              <button className={cn('cc-icon-btn h-[18px] w-[22px]', flags.muted && 'active')} onClick={() => onToggle('muted')}>
+              <button
+                className={cn('cc-icon-btn h-[18px] w-[22px]', flags.muted && 'active')}
+                aria-label={flags.muted ? 'Unmute lane' : 'Mute lane'}
+                onClick={() => onToggle('muted')}
+              >
                 {flags.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
               </button>
             </Tip>
           ) : (
             <Tip label={flags.visible ? 'Hide lane' : 'Show lane'}>
-              <button className={cn('cc-icon-btn h-[18px] w-[22px]', !flags.visible && 'active')} onClick={() => onToggle('visible')}>
+              <button
+                className={cn('cc-icon-btn h-[18px] w-[22px]', !flags.visible && 'active')}
+                aria-label={flags.visible ? 'Hide lane' : 'Show lane'}
+                onClick={() => onToggle('visible')}
+              >
                 {flags.visible ? <Eye size={12} /> : <EyeOff size={12} />}
               </button>
             </Tip>
           )}
           <Tip label={flags.locked ? 'Unlock lane' : 'Lock lane'}>
-            <button className={cn('cc-icon-btn h-[18px] w-[22px]', flags.locked && 'active')} onClick={() => onToggle('locked')}>
+            <button
+              className={cn('cc-icon-btn h-[18px] w-[22px]', flags.locked && 'active')}
+              aria-label={flags.locked ? 'Unlock lane' : 'Lock lane'}
+              onClick={() => onToggle('locked')}
+            >
               {flags.locked ? <Lock size={12} /> : <LockOpen size={12} />}
             </button>
           </Tip>
