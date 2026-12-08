@@ -35,12 +35,12 @@ import { cn } from '../lib/utils'
 export type LeftTab = 'media' | 'audio' | 'text' | 'transitions' | 'filters' | 'adjust'
 
 const TABS: Array<{ id: LeftTab; label: string; icon: React.ReactNode }> = [
-  { id: 'media', label: 'Media', icon: <Film size={15} /> },
-  { id: 'audio', label: 'Audio', icon: <Music size={15} /> },
-  { id: 'text', label: 'Text', icon: <Type size={15} /> },
-  { id: 'transitions', label: 'Transitions', icon: <Layers size={15} /> },
-  { id: 'filters', label: 'Filters', icon: <Sparkles size={15} /> },
-  { id: 'adjust', label: 'Adjust', icon: <SlidersHorizontal size={15} /> }
+  { id: 'media', label: 'Media', icon: <Film size={16} strokeWidth={1.5} /> },
+  { id: 'audio', label: 'Audio', icon: <Music size={16} strokeWidth={1.5} /> },
+  { id: 'text', label: 'Text', icon: <Type size={16} strokeWidth={1.5} /> },
+  { id: 'transitions', label: 'Transitions', icon: <Layers size={16} strokeWidth={1.5} /> },
+  { id: 'filters', label: 'Filters', icon: <Sparkles size={16} strokeWidth={1.5} /> },
+  { id: 'adjust', label: 'Adjust', icon: <SlidersHorizontal size={16} strokeWidth={1.5} /> }
 ]
 
 function Rail({
@@ -53,14 +53,14 @@ function Rail({
   onChange: (id: string) => void
 }): React.ReactNode {
   return (
-    <div className="flex w-[74px] shrink-0 flex-col gap-1 border-r border-line bg-shell/40 p-1.5">
+    <div className="flex w-20 shrink-0 flex-col gap-1 border-r border-line bg-shell p-2">
       {items.map((it) => (
         <button
           key={it.id}
           onClick={() => onChange(it.id)}
           className={cn(
-            'rounded-md px-2 py-1.5 text-left text-[11px] transition-colors',
-            value === it.id ? 'bg-accent/15 text-accent-2' : 'text-mist-500 hover:bg-hover hover:text-mist-100'
+            'flex h-8 items-center rounded-lg px-2 text-left text-[12px] font-medium transition-colors',
+            value === it.id ? 'bg-hover text-mist-100' : 'text-mist-500 hover:bg-elev hover:text-mist-100'
           )}
         >
           {it.label}
@@ -84,19 +84,19 @@ export default function AssetBrowser({
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-r border-line bg-panel">
-      <div className="grid shrink-0 grid-cols-6 border-b border-line px-1">
+      <div className="grid h-12 shrink-0 grid-cols-6 border-b border-line px-1">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setLeftTab(t.id)}
             className={cn(
-              'relative flex flex-col items-center gap-1 py-2 text-[9.5px] text-mist-500 transition-colors hover:text-mist-100',
-              tab === t.id && 'text-accent-2'
+              'relative flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-mist-500 transition-colors hover:text-mist-100',
+              tab === t.id && 'text-mist-100'
             )}
           >
             {t.icon}
             <span className="truncate">{t.label}</span>
-            {tab === t.id ? <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent-2" /> : null}
+            {tab === t.id ? <span className="absolute inset-x-2 -bottom-px h-0.5 bg-accent" /> : null}
           </button>
         ))}
       </div>
@@ -110,7 +110,7 @@ export default function AssetBrowser({
         {tab === 'adjust' && <AdjustTab clips={clips} onStatus={onStatus} />}
       </div>
 
-      <div className="flex shrink-0 items-center justify-between border-t border-line px-3 py-2 text-[10.5px] text-mist-500">
+      <div className="tnum font-mono flex h-8 shrink-0 items-center justify-between border-t border-line px-3 text-[11px] text-mist-500">
         <span>
           {media.length} {media.length === 1 ? 'item' : 'items'}
         </span>
@@ -179,12 +179,12 @@ function MediaTab({
           else setFilter(id as typeof filter)
         }}
       />
-      <div className="cc-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
+      <div className="cc-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         <label className="relative block">
-          <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-mist-500" />
+          <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mist-500" />
           <input
-            className="cc-field pl-7 text-[11.5px]"
-            placeholder="Search media"
+            className="cc-field h-8 pl-9 text-[12px]"
+            placeholder="Search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -205,16 +205,16 @@ function MediaTab({
             void importFiles(Array.from(e.dataTransfer.files ?? []), onStatus)
           }}
           className={cn(
-            'grid place-items-center rounded-lg border border-dashed px-3 py-3 text-center text-[11px] transition-all',
-            dragOver ? 'border-accent-2 bg-accent/10 text-accent-2' : 'border-line text-mist-500'
+            'grid place-items-center rounded-xl border border-dashed px-3 py-4 text-center text-[12px] transition-colors',
+            dragOver ? 'border-accent bg-hover text-mist-100' : 'border-line text-mist-500'
           )}
         >
-          {dragOver ? 'Release to import' : 'Drop video, photo or audio here'}
+          {dragOver ? 'Release to import' : 'Drop media here'}
         </div>
 
         {shown.length === 0 ? (
-          <p className="px-1 text-[11px] text-mist-500">
-            {media.length === 0 ? 'No media yet. Import or drop files above.' : 'No matches.'}
+          <p className="px-1 text-[12px] text-mist-500">
+            {media.length === 0 ? 'No media yet' : 'No matches'}
           </p>
         ) : (
           <div className="space-y-2">
@@ -241,7 +241,7 @@ function MediaCard({ item, used, onStatus }: { item: MediaItem; used: boolean; o
   return (
     <div
       {...assetDragProps({ kind: 'media', mediaId: item.id }, `Drag ${item.name} to the timeline`)}
-      className="group relative flex items-stretch gap-2 overflow-hidden rounded-lg border border-line bg-elev p-1.5 transition-colors hover:border-accent/40"
+      className="group relative flex items-stretch gap-2 overflow-hidden rounded-xl border border-line bg-elev p-2 transition-colors hover:border-line-strong"
       onMouseMove={
         interactive
           ? (e) => {
@@ -253,54 +253,55 @@ function MediaCard({ item, used, onStatus }: { item: MediaItem; used: boolean; o
       }
       onMouseLeave={interactive ? () => setScrub(null) : undefined}
     >
-      <div className="relative h-[52px] w-[108px] shrink-0 overflow-hidden rounded-md bg-shell">
+      <div className="relative h-12 w-24 shrink-0 overflow-hidden rounded-[4px] bg-shell">
         {current ? (
           <img src={current} alt="" className="h-full w-full object-cover" draggable={false} />
         ) : (
           <div className="grid h-full w-full place-items-center text-mist-500">
-            <KindIcon size={18} />
+            <KindIcon size={16} strokeWidth={1.5} />
           </div>
         )}
         {used ? (
-          <span className="absolute left-1 top-1 rounded bg-accent/90 px-1 text-[8px] font-semibold uppercase tracking-wide text-[#04222b]">
-            Added
+          <span className="absolute left-1 top-1 rounded-[4px] bg-panel/90 px-1 text-[10px] font-medium text-mist-100">
+            In timeline
           </span>
         ) : null}
-        <span className="tnum absolute right-1 top-1 rounded bg-black/70 px-1 text-[9px] text-mist-100">
+        <span className="tnum font-mono absolute right-1 top-1 rounded-[4px] bg-black/80 px-1 text-[10px] text-mist-100">
           {item.kind === 'photo' ? 'IMG' : durationLabel(item.duration * 1000)}
         </span>
         {timeAt != null && interactive ? (
-          <span className="tnum absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[8.5px] text-accent-2">
+          <span className="tnum font-mono absolute bottom-1 left-1 rounded-[4px] bg-black/80 px-1 text-[10px] text-accent-2">
             {timeAt.toFixed(1)}s
           </span>
         ) : null}
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col justify-center">
-        <div className="truncate text-[11.5px] font-medium text-mist-100" title={item.name}>
+        <div className="truncate text-[12px] font-medium text-mist-100" title={item.name}>
           {item.name}
         </div>
-        <div className="tnum mt-0.5 flex items-center gap-1.5 text-[10px] text-mist-500">
+        <div className="tnum font-mono mt-0.5 flex items-center gap-2 text-[11px] text-mist-500">
           <span>
             {item.kind === 'photo' ? `${item.width}×${item.height}` : item.kind === 'audio' ? 'Audio' : 'Video'}
           </span>
           {item.proxyStatus === 'generating' ? (
-            <span className="inline-flex items-center gap-1 rounded bg-accent/15 px-1 py-0.5 text-[9px] text-accent-2">
-              <Loader2 size={9} className="animate-spin" />
-              Proxy…
+            <span className="inline-flex items-center gap-1 text-accent-2">
+              <Loader2 size={12} strokeWidth={1.5} className="animate-spin" />
+              Proxy
             </span>
           ) : item.proxyStatus === 'ready' ? (
-            <span className="rounded bg-ok/15 px-1 py-0.5 text-[9px] text-ok">Proxy</span>
+            <span className="text-ok">Proxy</span>
           ) : null}
         </div>
       </div>
 
       <button
-        className="my-auto grid h-7 w-7 shrink-0 place-items-center rounded-md bg-accent text-[#04222b] opacity-0 transition group-hover:opacity-100"
+        className="my-auto grid h-7 w-7 shrink-0 place-items-center rounded-md bg-mist-100 text-shell opacity-0 transition-opacity group-hover:opacity-100"
         title="Add to timeline"
+        aria-label="Add to timeline"
         onClick={() => addMediaToTimeline(item.id, onStatus)}
       >
-        <Plus size={14} />
+        <Plus size={16} strokeWidth={1.5} />
       </button>
     </div>
   )
@@ -309,10 +310,10 @@ function MediaCard({ item, used, onStatus }: { item: MediaItem; used: boolean; o
 function AudioTab({ media, onStatus }: { media: MediaItem[]; onStatus: (s: string) => void }): React.ReactNode {
   const audio = media.filter((m) => m.kind === 'audio' || (m.kind === 'video' && m.hasAudio))
   if (audio.length === 0) {
-    return <p className="p-3 text-[11px] text-mist-500">No audio yet. Import music or a video with sound.</p>
+    return <p className="p-4 text-[12px] text-mist-500">No audio yet</p>
   }
   return (
-    <div className="cc-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+    <div className="cc-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
       {audio.map((m) => (
         <AuditionRow key={m.id} item={m} onStatus={onStatus} />
       ))}
@@ -327,10 +328,11 @@ function AuditionRow({ item }: { item: MediaItem; onStatus: (s: string) => void 
   return (
     <div
       {...assetDragProps({ kind: 'media', mediaId: item.id }, 'Drag audio to an audio lane')}
-      className="flex items-center gap-2 rounded-lg border border-line bg-elev px-2 py-2"
+      className="flex items-center gap-2 rounded-xl border border-line bg-elev px-2 py-2"
     >
       <button
         className="cc-icon-btn"
+        aria-label={playing ? 'Pause audio' : 'Play audio'}
         onClick={() => {
           const el = ref.current
           if (!el) return
@@ -338,14 +340,14 @@ function AuditionRow({ item }: { item: MediaItem; onStatus: (s: string) => void 
           else void el.play().catch(() => undefined)
         }}
       >
-        {playing ? <Pause size={15} /> : <Play size={15} />}
+        {playing ? <Pause size={16} strokeWidth={1.5} /> : <Play size={16} strokeWidth={1.5} />}
       </button>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[11.5px] text-mist-100">{item.name}</div>
-        <div className="tnum text-[10px] text-mist-500">{durationLabel(item.duration * 1000)}</div>
+        <div className="truncate text-[12px] font-medium text-mist-100">{item.name}</div>
+        <div className="tnum font-mono text-[11px] text-mist-500">{durationLabel(item.duration * 1000)}</div>
       </div>
-      <button className="cc-icon-btn" title="Add to audio lane" onClick={() => addMediaToTimeline(item.id, () => undefined)}>
-        <Plus size={15} />
+      <button className="cc-icon-btn" title="Add to audio lane" aria-label="Add to audio lane" onClick={() => addMediaToTimeline(item.id, () => undefined)}>
+        <Plus size={16} strokeWidth={1.5} />
       </button>
       <audio ref={ref} src={src} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
     </div>
@@ -433,13 +435,13 @@ function TransitionsTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: stri
         onChange={(d) => setDir(d as 'in' | 'out')}
       />
       <div className="cc-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5">
-        <p className="text-[11px] text-mist-500">
+        <p className="text-[12px] text-mist-500">
           {target ? (
             <>
               {dir === 'in' ? 'Intro to' : 'Outro from'} <span className="text-mist-100">{target.name}</span>
             </>
           ) : (
-            'Select a video or photo clip. Hover a card to preview.'
+            'Select a video or photo clip to preview transitions'
           )}
         </p>
 
@@ -503,9 +505,9 @@ function TransitionsTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: stri
 /** A static visual hint of each transition on top of the live preview frame. */
 function TransitionSwatch({ type }: { type: TransitionType }): React.ReactNode {
   if (type === 'none') return null
-  if (type === 'fade') return <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-black/20 to-black/40" />
-  if (type === 'fadeBlack') return <div className="pointer-events-none absolute inset-0 bg-black/45" />
-  if (type === 'fadeWhite') return <div className="pointer-events-none absolute inset-0 bg-white/45" />
+  if (type === 'fade') return <div className="pointer-events-none absolute inset-0 bg-black/30" />
+  if (type === 'fadeBlack') return <div className="pointer-events-none absolute inset-0 bg-black/50" />
+  if (type === 'fadeWhite') return <div className="pointer-events-none absolute inset-0 bg-white/40" />
   if (type === 'slideLeft' || type === 'slideRight') {
     return (
       <div
@@ -516,7 +518,7 @@ function TransitionSwatch({ type }: { type: TransitionType }): React.ReactNode {
       />
     )
   }
-  return <div className="pointer-events-none absolute inset-[18%] rounded border-2 border-accent-2/70" />
+  return <div className="pointer-events-none absolute inset-[18%] rounded border border-accent" />
 }
 
 const FILTER_GROUPS: Array<{ id: string; label: string; ids: string[] }> = [
@@ -538,7 +540,7 @@ function FiltersTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: string) 
     <>
       <Rail items={FILTER_GROUPS.map((g) => ({ id: g.id, label: g.label }))} value={group} onChange={setGroup} />
       <div className="cc-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
-        {!target ? <p className="text-[11px] text-mist-500">Select a clip to apply. Hover to preview.</p> : null}
+        {!target ? <p className="text-[12px] text-mist-500">Select a clip to apply or hover to preview</p> : null}
         <div className="grid grid-cols-2 gap-2">
           {shown.map((f) => (
             <button
@@ -585,7 +587,7 @@ function AdjustTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: string) =
   if (!clip) {
     return (
       <div className="cc-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
-        <p className="text-[11px] text-mist-500">Select a clip to adjust brightness, contrast, temperature and colour.</p>
+        <p className="text-[12px] text-mist-500">Select a clip to adjust brightness, contrast, temperature, and colour</p>
       </div>
     )
   }
@@ -620,7 +622,7 @@ function AdjustTab({ clips, onStatus }: { clips: Clip[]; onStatus: (s: string) =
           onStatus('Adjustments reset')
         }}
       >
-        <RotateCcw size={13} />
+        <RotateCcw size={16} strokeWidth={1.5} />
         Reset
       </button>
     </div>

@@ -34,19 +34,19 @@ export default function Inspector({ onStatus }: { onStatus: (s: string) => void 
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-l border-line bg-panel">
-      <div className="flex h-[38px] shrink-0 items-center justify-between border-b border-line px-3">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-mist-300">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-line px-4">
+        <span className="text-[12px] font-medium text-mist-100">
           {clip ? 'Clip' : 'Project'}
         </span>
         {clip ? (
-          <span className="tnum rounded bg-elev px-1.5 py-0.5 text-[10px] text-mist-300">
+          <span className="tnum font-mono text-[12px] text-mist-500">
             {clip.track} · L{clip.layer}
           </span>
         ) : (
-          <span className="rounded bg-elev px-1.5 py-0.5 text-[10px] text-mist-300">Settings</span>
+          <span className="font-mono text-[12px] text-mist-500">Settings</span>
         )}
       </div>
-      <div className="cc-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      <div className="cc-scroll min-h-0 flex-1 overflow-y-auto p-4">
         {clip ? <ClipInspector clip={clip} onStatus={onStatus} /> : <ProjectSettings />}
       </div>
     </aside>
@@ -61,45 +61,47 @@ function ProjectSettings(): React.ReactNode {
   const r = RATIOS.find((x) => x.id === project.ratio) ?? RATIOS[0]
 
   return (
-    <div className="space-y-4">
-      <Field label="Project Name">
+    <div className="space-y-6">
+      <Field label="Project name">
         <input
-          className="cc-field"
+          className="cc-field h-8"
           value={project.name}
           onChange={(e) => setProject({ name: e.target.value })}
         />
       </Field>
 
-      <Section title="Aspect Ratio">
+      <Section title="Aspect ratio">
         <div className="grid grid-cols-2 gap-2">
           {RATIOS.map((opt) => (
             <button
               key={opt.id}
               onClick={() => setProject({ ratio: opt.id as RatioId })}
               className={cn(
-                'flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left',
-                project.ratio === opt.id ? 'border-accent bg-accent/10' : 'border-line bg-elev hover:border-line-strong'
+                'flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors',
+                project.ratio === opt.id
+                  ? 'border-accent bg-hover text-mist-100'
+                  : 'border-line bg-elev hover:border-line-strong'
               )}
             >
               <span
-                className="shrink-0 rounded-sm border border-line-strong bg-black/50"
-                style={{ width: 22, height: (22 * opt.height) / opt.width }}
+                className="shrink-0 rounded-[2px] border border-line-strong bg-shell"
+                style={{ width: 20, height: Math.round((20 * opt.height) / opt.width) }}
               />
               <span>
-                <span className="block text-[12px] text-mist-100">{opt.short}</span>
-                <span className="tnum block text-[9.5px] text-mist-500">
+                <span className="block text-[12px] font-medium text-mist-100">{opt.short}</span>
+                <span className="tnum font-mono block text-[11px] text-mist-500">
                   {opt.width}×{opt.height}
                 </span>
               </span>
             </button>
           ))}
         </div>
-        <div className="tnum rounded-lg border border-line bg-elev px-2.5 py-1.5 text-[11px] text-mist-300">
-          Output resolution {r.width} × {r.height}
+        <div className="tnum font-mono rounded-lg border border-line bg-elev px-3 py-2 text-[12px] text-mist-300">
+          Output {r.width} × {r.height}
         </div>
       </Section>
 
-      <Section title="Frame Rate">
+      <Section title="Frame rate">
         <Seg
           value={String(project.fps)}
           options={[24, 30, 60].map((f) => ({ id: String(f), label: `${f} fps` }))}
@@ -107,40 +109,40 @@ function ProjectSettings(): React.ReactNode {
         />
       </Section>
 
-      <Section title="Canvas Backdrop">
+      <Section title="Canvas backdrop">
         <Seg
           value={project.backgroundMode ?? 'solid'}
           options={[
-            { id: 'solid', label: 'Solid Color' },
-            { id: 'blur', label: 'Blurred Fill' }
+            { id: 'solid', label: 'Solid' },
+            { id: 'blur', label: 'Blurred fill' }
           ]}
           onChange={(v) => setProject({ backgroundMode: v as 'solid' | 'blur' })}
         />
         {(project.backgroundMode ?? 'solid') === 'solid' ? (
-          <Field label="Background Colour">
+          <Field label="Background colour">
             <span className="flex items-center gap-2">
               <input
                 type="color"
-                className="h-7 w-10"
+                className="h-8 w-10"
                 value={project.backgroundColor}
                 onChange={(e) => setProject({ backgroundColor: e.target.value })}
               />
               <input
-                className="cc-field tnum flex-1"
+                className="cc-field tnum font-mono h-8 flex-1"
                 value={project.backgroundColor}
                 onChange={(e) => setProject({ backgroundColor: e.target.value })}
               />
             </span>
           </Field>
         ) : (
-          <p className="text-[10.5px] text-mist-500">
-            Fills letterbox / pillarbox edges with a soft blurred copy of the active video (ideal for 9:16 vertical edits).
+          <p className="text-[12px] text-mist-500">
+            Fills letterbox and pillarbox edges with a blurred frame for vertical edits
           </p>
         )}
       </Section>
 
       <Section title="Summary">
-        <div className="space-y-1 rounded-lg border border-line bg-elev px-2.5 py-2 text-[11px] text-mist-300">
+        <div className="space-y-1.5 rounded-lg border border-line bg-elev p-3 text-[12px] text-mist-300">
           <Row label="Media items" value={String(media.length)} />
           <Row label="Timeline clips" value={String(clips.length)} />
           <Row label="Duration" value={durationLabel(durationMs(clips))} />
@@ -233,7 +235,7 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
 
       {clip.track === 'audio' && <AudioClipTab clip={clip} patch={patch} />}
 
-      <div className="flex flex-col gap-1.5 pt-1">
+      <div className="flex flex-col gap-2 pt-2">
         <button
           className="cc-btn justify-center"
           onClick={() => {
@@ -241,10 +243,10 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
             onStatus(`Split at ${timecode(playheadMs)}`)
           }}
         >
-          <Scissors size={13} />
+          <Scissors size={16} strokeWidth={1.5} />
           Split at playhead
         </button>
-        <div className="flex gap-1.5">
+        <div className="flex gap-2">
           <button className="cc-btn flex-1 justify-center" onClick={() => setPlayhead(clip.startMs)}>
             Go to start
           </button>
@@ -255,7 +257,7 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
               onStatus('Clip duplicated')
             }}
           >
-            <Copy size={13} />
+            <Copy size={16} strokeWidth={1.5} />
             Duplicate
           </button>
         </div>
@@ -266,7 +268,7 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
             onStatus('Clip deleted')
           }}
         >
-          <Trash2 size={13} />
+          <Trash2 size={16} strokeWidth={1.5} />
           Delete clip
         </button>
       </div>
@@ -277,7 +279,7 @@ function ClipInspector({ clip, onStatus }: { clip: Clip; onStatus: (s: string) =
 function ResetButton({ onClick }: { onClick: () => void }): React.ReactNode {
   return (
     <button className="cc-btn w-full justify-center" onClick={onClick}>
-      <RotateCcw size={13} />
+      <RotateCcw size={16} strokeWidth={1.5} />
       Reset
     </button>
   )
